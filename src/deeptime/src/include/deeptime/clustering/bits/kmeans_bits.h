@@ -461,11 +461,19 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
     }
 
     double currentPotential {0};
-    std::vector<dtype> distancesCumsum (nFrames, 0);
+    std::vector<double> distancesCumsum (nFrames, 0);
+    // summed in double, a float sum stops growing if there are many frames
+    auto updateCumsum = [&distancesCumsum, nFrames](const dtype* distances) {
+        double sum = 0;
+        for (std::size_t frame = 0; frame < nFrames; ++frame) {
+            sum += distances[frame];
+            distancesCumsum[frame] = sum;
+        }
+    };
 
     {
         // compute cumulative sum of distances and sum over all distances as last element of cumsum
-        std::partial_sum(rows.get(), rows.get() + nFrames, distancesCumsum.begin());
+        updateCumsum(rows.get());
         currentPotential = distancesCumsum.back();
     }
 
@@ -485,7 +493,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
     std::vector<dtype> candidatesCoords (nTrials * dim, 0);
     std::vector<double> candidatesNormsSquared (nTrials, 0);
     std::vector<dtype*> candidatesRows (nTrials, nullptr);
-    std::vector<dtype> threadPotentials (maxThreads * nTrials, 0);
+    std::vector<double> threadPotentials (maxThreads * nTrials, 0);
     for(std::size_t c = 1; c < k; ++c) {
         // fill trial values with potential-weighted uniform dist.
         std::generate(std::begin(trialValues), std::end(trialValues), trialGenerator);
@@ -518,7 +526,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
         }
 
         // one pass over the frames: distance to each candidate, capped by the current distance, and its sum
-        std::fill(threadPotentials.begin(), threadPotentials.end(), static_cast<dtype>(0));
+        std::fill(threadPotentials.begin(), threadPotentials.end(), 0.);
 #pragma omp parallel
         {
 #ifdef USE_OPENMP
@@ -527,7 +535,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
 #else
             std::size_t tid = 0, nWorkers = 1;
 #endif
-            std::vector<dtype> potentials (nTrials, 0);
+            std::vector<double> potentials (nTrials, 0);
             for (std::size_t frame = nFrames * tid / nWorkers; frame < nFrames * (tid + 1) / nWorkers; ++frame) {
                 const dtype* frameCoords = dataPtr + frame * dim;
                 auto frameNormSquared = dataNormsSquared[frame];
@@ -543,7 +551,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
             std::copy(potentials.begin(), potentials.end(), threadPotentials.begin() + tid * nTrials);
         }
         for (std::size_t trial = 0; trial < nTrials; ++trial) {
-            dtype trialPotential{0};
+            double trialPotential{0};
             for (std::size_t tid = 0; tid < maxThreads; ++tid) {
                 trialPotential += threadPotentials[tid * nTrials + trial];
             }
@@ -560,8 +568,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
         // the row of the best candidate now holds the distances to the closest center
         currentRow = bestCandidateIx < currentRow ? bestCandidateIx : bestCandidateIx + 1;
         // update cumsum
-        std::partial_sum(candidatesRows[bestCandidateIx], candidatesRows[bestCandidateIx] + nFrames,
-                         distancesCumsum.begin());
+        updateCumsum(candidatesRows[bestCandidateIx]);
         // set center
         util::assignCenter(bestCandidateId, dim, dataPtr, centersPtr + c * dim);
 

@@ -118,9 +118,10 @@ def test_step_independent_of_n_threads(dtype, n_frames):
         np.testing.assert_allclose(new_centers, ref_centers, rtol=1e-5 if dtype == np.float32 else 1e-12)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("n_frames", [10, 2000])
-def test_kmeans_plusplus_independent_of_n_jobs(n_frames):
-    data = np.random.RandomState(42).normal(size=(n_frames, 3))
+def test_kmeans_plusplus_independent_of_n_jobs(dtype, n_frames):
+    data = np.random.RandomState(42).normal(size=(n_frames, 3)).astype(dtype)
     ref_centers = dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=1)
     for n_jobs in (2, 5, 16):
         assert_equal(dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=n_jobs), ref_centers)
