@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <functional>
 #include <utility>
 #include <random>
 #include <atomic>

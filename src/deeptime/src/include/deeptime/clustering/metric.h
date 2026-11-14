@@ -80,6 +80,12 @@ private:
 template<typename dtype>
 std::unique_ptr<double[]> precomputeXX(const dtype *xs, std::size_t nXs, std::size_t dim);
 
+/**
+ * Squared distance of x and y. The Euclidean metric uses the squared norms xx and yy, other metrics ignore them.
+ */
+template<typename Metric, typename dtype>
+dtype squaredDistance(const dtype *x, const dtype *y, std::size_t dim, double xx, double yy);
+
 template<bool squared, typename Metric, typename dtype>
 Distances<dtype> computeDistances(const dtype *xs, std::size_t nXs,
                                   const dtype *ys, std::size_t nYs, std::size_t dim, const double *xxPrecomputed,

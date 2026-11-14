@@ -103,6 +103,29 @@ def test_3gaussian_1d_singletraj(seed, init_strategy):
     np.testing.assert_almost_equal(model1.inertia, model1.score(X), decimal=4)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n_frames", [3, 2000])
+def test_step_independent_of_n_threads(dtype, n_frames):
+    data = np.random.RandomState(42).normal(size=(n_frames, 3)).astype(dtype)
+    # the last center is too far away to get a frame and has to stay where it is
+    centers = np.concatenate([data[:2], np.full((1, 3), 100, dtype=dtype)])
+    impl = dt.clustering.metrics['euclidean']
+    ref_centers, ref_assignments = impl.kmeans.cluster(data, centers, 1)
+    assert_equal(ref_centers[-1], centers[-1])
+    for n_threads in (0, 2, 5, 16):
+        new_centers, assignments = impl.kmeans.cluster(data, centers, n_threads)
+        assert_equal(assignments, ref_assignments)
+        np.testing.assert_allclose(new_centers, ref_centers, rtol=1e-5 if dtype == np.float32 else 1e-12)
+
+
+@pytest.mark.parametrize("n_frames", [10, 2000])
+def test_kmeans_plusplus_independent_of_n_jobs(n_frames):
+    data = np.random.RandomState(42).normal(size=(n_frames, 3))
+    ref_centers = dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=1)
+    for n_jobs in (2, 5, 16):
+        assert_equal(dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=n_jobs), ref_centers)
+
+
 def test_kmeans_model_direct():
     m = dt.clustering.KMeansModel(np.random.normal(size=(3, 3)), 'euclidean')
     np.testing.assert_equal(m.inertias, None)

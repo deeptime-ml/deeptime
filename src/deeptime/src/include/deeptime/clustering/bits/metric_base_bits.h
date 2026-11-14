@@ -68,7 +68,7 @@ inline py::array_t<int> assign_chunk_to_centers(const np_array_nfc <T> &chunk,
 }
 
 template<typename dtype>
-inline std::unique_ptr<double[]> precomputeXX(const dtype *xs, std::size_t nXs, std::size_t dim) {
+std::unique_ptr<double[]> precomputeXX(const dtype *xs, std::size_t nXs, std::size_t dim) {
     std::unique_ptr<double[]> xx(new double[nXs]);
     auto xp = xx.get();
 
@@ -77,6 +77,19 @@ inline std::unique_ptr<double[]> precomputeXX(const dtype *xs, std::size_t nXs, 
         xp[i] = std::inner_product(xs + i * dim, xs + i * dim + dim, xs + i * dim, static_cast<double>(0));
     }
     return xx;
+}
+
+template<typename Metric, typename dtype>
+dtype squaredDistance(const dtype *x, const dtype *y, std::size_t dim, double xx, double yy) {
+    if constexpr (std::is_same<Metric, EuclideanMetric>::value) {
+        // xx - 2xy + yy
+        auto result = static_cast<dtype>(std::inner_product(x, x + dim, y, static_cast<double>(0)));
+        result *= -2.;
+        result += xx + yy;
+        return result;
+    } else {
+        return Metric::template compute_squared<dtype>(x, y, dim);
+    }
 }
 
 template<bool squared, typename Metric, typename dtype>
@@ -111,14 +124,11 @@ inline Distances<dtype> computeDistances(const dtype *xs, std::size_t nXs,
             yyPrecomputed = yy.get();
         }
         {
-            // compute -2 * XY
             #pragma omp parallel for default(none) firstprivate(nXs, nYs, xs, dim, ys, xxPrecomputed, yyPrecomputed, outPtr) collapse(2)
             for (std::size_t i = 0; i < nXs; ++i) {
                 for (std::size_t j = 0; j < nYs; ++j) {
-                    outPtr[i * nYs + j] = std::inner_product(xs + i * dim, xs + i * dim + dim, ys + j * dim,
-                                                             static_cast<double>(0));
-                    outPtr[i * nYs + j] *= -2.;
-                    outPtr[i * nYs + j] += xxPrecomputed[i] + yyPrecomputed[j];
+                    outPtr[i * nYs + j] = squaredDistance<Metric>(xs + i * dim, ys + j * dim, dim,
+                                                                  xxPrecomputed[i], yyPrecomputed[j]);
                 }
             }
         }
