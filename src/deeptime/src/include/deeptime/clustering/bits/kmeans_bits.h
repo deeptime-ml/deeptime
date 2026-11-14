@@ -9,6 +9,103 @@ namespace deeptime::clustering::kmeans {
 
 namespace detail {
 
+template<typename T>
+inline void checkShapes(const np_array_nfc<T> &np_chunk, const np_array_nfc<T> &np_centers) {
+    if (np_chunk.ndim() != 2) {
+        throw std::runtime_error(R"(Number of dimensions of "chunk" ain't 2.)");
+    }
+    if (np_centers.ndim() != 2) {
+        throw std::runtime_error(R"(Number of dimensions of "centers" ain't 2.)");
+    }
+    if (np_chunk.shape(1) == 0) {
+        throw std::invalid_argument("chunk dimension must be larger than zero.");
+    }
+    if (np_chunk.shape(1) != np_centers.shape(1)) {
+        throw std::invalid_argument("dimension mismatch of chunk and centers.");
+    }
+}
+
+/**
+ * Range of thread tid if n items are split into contiguous blocks, like a static OpenMP schedule.
+ */
+inline std::pair<std::size_t, std::size_t> threadRange(std::size_t n, std::size_t tid, std::size_t nWorkers) {
+    auto size = n / nWorkers;
+    auto rest = n % nWorkers;
+    auto begin = tid * size + std::min(tid, rest);
+    return {begin, begin + size + (tid < rest ? 1 : 0)};
+}
+
+/**
+ * Calls fun(tid, nWorkers) on each of n_threads threads.
+ */
+template<typename F>
+inline void runThreads(int n_threads, F &&fun) {
+    if (n_threads <= 1) {
+        fun(std::size_t{0}, std::size_t{1});
+        return;
+    }
+#if defined(USE_OPENMP)
+    omp_set_num_threads(n_threads);
+
+#pragma omp parallel
+    {
+        fun(static_cast<std::size_t>(omp_get_thread_num()), static_cast<std::size_t>(omp_get_num_threads()));
+    }
+#else
+    auto nThreads = static_cast<std::size_t>(n_threads);
+    std::vector<deeptime::thread::scoped_thread> threads;
+    threads.reserve(nThreads);
+    for (std::size_t tid = 0; tid < nThreads; ++tid) {
+        threads.emplace_back(std::ref(fun), tid, nThreads);
+    }
+#endif
+}
+
+/**
+ * What one thread collects, merged in thread order afterwards.
+ */
+template<typename T>
+struct ThreadAccumulator {
+    std::vector<T> sums;
+    std::vector<std::size_t> counts;
+    T cost {0};
+    bool active {false};
+
+    void reset(std::size_t n_centers, std::size_t dim) {
+        sums.assign(n_centers * dim, 0);
+        counts.assign(n_centers, 0);
+        cost = 0;
+        active = true;
+    }
+};
+
+/**
+ * Writes the mean of the frames assigned to each center to newCenters, centers without frames stay.
+ */
+template<typename T>
+inline void meansOfAssignedFrames(const std::vector<ThreadAccumulator<T>> &accumulators, const T *centers,
+                                  std::size_t n_centers, std::size_t dim, T *newCenters) {
+    std::fill(newCenters, newCenters + n_centers * dim, static_cast<T>(0));
+    std::vector<std::size_t> counts(n_centers, 0);
+    for (const auto &accumulator : accumulators) {
+        if (!accumulator.active) {
+            continue;  // fewer threads than requested
+        }
+        std::transform(accumulator.sums.begin(), accumulator.sums.end(), newCenters, newCenters, std::plus<T>());
+        std::transform(accumulator.counts.begin(), accumulator.counts.end(), counts.begin(), counts.begin(),
+                       std::plus<std::size_t>());
+    }
+    for (std::size_t i = 0; i < n_centers; ++i) {
+        if (counts[i] == 0) {
+            std::copy(centers + i * dim, centers + (i + 1) * dim, newCenters + i * dim);
+        } else {
+            for (std::size_t j = 0; j < dim; ++j) {
+                newCenters[i * dim + j] /= static_cast<T>(counts[i]);
+            }
+        }
+    }
+}
+
 /**
  * Assigns frames [begin, end) to their closest center, adds each frame to the sum of its center and counts it.
  */
@@ -37,91 +134,186 @@ inline void assignAndAccumulate(const T *chunk, const T *centers, std::size_t be
     }
 }
 
+/**
+ * Lloyd iterations that only search for the closest center of a frame if it may have changed. This is decided by
+ * an upper bound on the distance of a frame to its center and a lower bound on its distance to all other centers
+ * (Hamerly, SDM 2010). Assignments and centers are the same as without the bounds.
+ */
+template<typename Metric, typename T>
+class BoundedLloyd {
+public:
+    BoundedLloyd(const T *chunk, std::size_t n_frames, std::size_t dim, std::size_t n_centers, int n_threads)
+            : chunk(chunk), n_frames(n_frames), dim(dim), n_centers(n_centers), n_threads(n_threads),
+              assignments(n_frames, 0), upper(n_frames, 0), lower(n_frames, 0), halfDistances(n_centers, 0),
+              accumulators(static_cast<std::size_t>(std::max(n_threads, 1))),
+              roundoff(static_cast<T>(dim + 8) * std::numeric_limits<T>::epsilon()) {}
+
+    /**
+     * Assigns the frames to centers, writes the means of the assigned frames to newCenters and returns the sum of
+     * their squared distances to these means. From the second call on, centers must be the newCenters of the
+     * previous call.
+     */
+    T iterate(const T *centers, T *newCenters) {
+        assign(centers);
+        meansOfAssignedFrames(accumulators, centers, n_centers, dim, newCenters);
+        return updateBounds(centers, newCenters);
+    }
+
+private:
+    void assign(const T *centers) {
+        for (auto &accumulator : accumulators) {
+            accumulator.active = false;
+        }
+        // rounding must not make a center look closer than it is
+        const T inflated = 1 + 4 * roundoff;
+        const T deflated = 1 - roundoff;
+        runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
+            accumulators[tid].reset(n_centers, dim);
+            T *sums = accumulators[tid].sums.data();
+            std::size_t *counts = accumulators[tid].counts.data();
+            auto [begin, end] = threadRange(n_frames, tid, nWorkers);
+            for (auto i = begin; i < end; ++i) {
+                const T *frame = chunk + i * dim;
+                auto center = static_cast<std::size_t>(assignments[i]);
+                // written such that NaNs lead to a search
+                if (!(boundsValid && upper[i] * inflated < std::max(halfDistances[center], lower[i]))) {
+                    T secondSquared;
+                    center = closestCenter(frame, centers, secondSquared);
+                    assignments[i] = static_cast<int>(center);
+                    lower[i] = std::sqrt(secondSquared) * deflated;
+                }
+                ++counts[center];
+                T *sum = sums + center * dim;
+                for (std::size_t d = 0; d < dim; ++d) {
+                    sum[d] += frame[d];
+                }
+            }
+        });
+    }
+
+    /**
+     * Index of the closest center, first one in case of ties, and the squared distance to the second closest.
+     */
+    std::size_t closestCenter(const T *frame, const T *centers, T &secondSquared) const {
+        std::size_t argMinDist = 0;
+        auto minDist = Metric::compute_squared(frame, centers, dim);
+        secondSquared = std::numeric_limits<T>::infinity();
+        for (std::size_t j = 1; j < n_centers; ++j) {
+            auto dist = Metric::compute_squared(frame, centers + j * dim, dim);
+            if (dist < minDist) {
+                secondSquared = minDist;
+                minDist = dist;
+                argMinDist = j;
+            } else if (dist < secondSquared) {
+                secondSquared = dist;
+            }
+        }
+        return argMinDist;
+    }
+
+    T updateBounds(const T *centers, const T *newCenters) {
+        // largest and second largest distance a center moved
+        std::size_t farthest = 0;
+        T farthestMovement = 0;
+        T secondMovement = 0;
+        boundsValid = true;
+        for (std::size_t j = 0; j < n_centers; ++j) {
+            auto movement = Metric::compute(newCenters + j * dim, centers + j * dim, dim);
+            if (!std::isfinite(movement)) {
+                boundsValid = false;
+            }
+            movement *= 1 + roundoff;
+            if (movement > farthestMovement) {
+                secondMovement = farthestMovement;
+                farthestMovement = movement;
+                farthest = j;
+            } else if (movement > secondMovement) {
+                secondMovement = movement;
+            }
+        }
+
+        for (auto &accumulator : accumulators) {
+            accumulator.active = false;
+        }
+        const T deflated = 1 - 2 * std::numeric_limits<T>::epsilon();
+        runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
+            T cost = 0;
+            auto [begin, end] = threadRange(n_frames, tid, nWorkers);
+            for (auto i = begin; i < end; ++i) {
+                auto center = static_cast<std::size_t>(assignments[i]);
+                auto distance = Metric::compute(chunk + i * dim, newCenters + center * dim, dim);
+                cost += distance * distance;
+                upper[i] = distance;
+                // the other centers came closer by at most the largest movement among them
+                auto movement = center == farthest ? secondMovement : farthestMovement;
+                lower[i] = std::max(lower[i] - movement, static_cast<T>(0)) * deflated;
+            }
+            accumulators[tid].cost = cost;
+            accumulators[tid].active = true;
+        });
+        T cost = 0;
+        for (const auto &accumulator : accumulators) {
+            if (accumulator.active) {
+                cost += accumulator.cost;
+            }
+        }
+
+        // half the distance of each center to its closest other center
+        runThreads(n_centers < 256 ? 1 : n_threads, [&](std::size_t tid, std::size_t nWorkers) {
+            auto [begin, end] = threadRange(n_centers, tid, nWorkers);
+            for (auto j = begin; j < end; ++j) {
+                auto closest = std::numeric_limits<T>::infinity();
+                for (std::size_t other = 0; other < n_centers; ++other) {
+                    if (other != j) {
+                        closest = std::min(closest, Metric::compute(newCenters + j * dim, newCenters + other * dim,
+                                                                    dim));
+                    }
+                }
+                halfDistances[j] = closest / 2 * (1 - roundoff);
+            }
+        });
+        return cost;
+    }
+
+    const T *chunk;
+    std::size_t n_frames, dim, n_centers;
+    int n_threads;
+    std::vector<int> assignments;
+    // per frame: distance to its center and lower bound on the distance to all other centers
+    std::vector<T> upper, lower;
+    std::vector<T> halfDistances;
+    std::vector<ThreadAccumulator<T>> accumulators;
+    // relative error allowed for a computed distance
+    T roundoff;
+    bool boundsValid {false};
+};
+
 }
 
 template<typename Metric, typename T>
 inline std::tuple<np_array<T>, np_array<int>> cluster(const np_array_nfc<T> &np_chunk,
                                                       const np_array_nfc<T> &np_centers, int n_threads) {
-    if (np_chunk.ndim() != 2) {
-        throw std::runtime_error(R"(Number of dimensions of "chunk" ain't 2.)");
-    }
-    if (np_centers.ndim() != 2) {
-        throw std::runtime_error(R"(Number of dimensions of "centers" ain't 2.)");
-    }
+    detail::checkShapes(np_chunk, np_centers);
 
     auto n_frames = static_cast<std::size_t>(np_chunk.shape(0));
     auto dim = static_cast<std::size_t>(np_chunk.shape(1));
-
-    if (dim == 0) {
-        throw std::invalid_argument("chunk dimension must be larger than zero.");
-    }
-
     auto n_centers = static_cast<std::size_t>(np_centers.shape(0));
-    const T* chunk = np_chunk.data();
-    const T* centers = np_centers.data();
+    const T *chunk = np_chunk.data();
+    const T *centers = np_centers.data();
     np_array<int> assignments({static_cast<py::ssize_t>(n_frames)});
     auto assignmentsPtr = assignments.mutable_data();
 
-    /* initialize centers_counter and new_centers with zeros */
+    std::vector<detail::ThreadAccumulator<T>> accumulators(static_cast<std::size_t>(std::max(n_threads, 1)));
+    detail::runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
+        accumulators[tid].reset(n_centers, dim);
+        auto [begin, end] = detail::threadRange(n_frames, tid, nWorkers);
+        detail::assignAndAccumulate<Metric>(chunk, centers, begin, end, n_centers, dim, assignmentsPtr,
+                                            accumulators[tid].sums.data(), accumulators[tid].counts.data());
+    });
+
     std::vector<std::size_t> shape = {n_centers, dim};
     py::array_t<T> newCenters(shape);
-    auto* newCentersPtr = newCenters.mutable_data();
-    std::fill(newCentersPtr, newCentersPtr + newCenters.size(), 0.0);
-    std::vector<std::size_t> centers_counter(n_centers, 0);
-
-    /* do the clustering */
-    if (n_threads <= 1) {
-        detail::assignAndAccumulate<Metric>(chunk, centers, 0, n_frames, n_centers, dim, assignmentsPtr,
-                                            newCentersPtr, centers_counter.data());
-    } else {
-        auto nThreads = static_cast<std::size_t>(n_threads);
-        // one accumulator per thread, merged in thread order below
-        std::vector<std::vector<T>> threadSums(nThreads);
-        std::vector<std::vector<std::size_t>> threadCounts(nThreads);
-
-        auto worker = [&](std::size_t tid, std::size_t nWorkers) {
-            threadSums[tid].assign(n_centers * dim, 0);
-            threadCounts[tid].assign(n_centers, 0);
-            detail::assignAndAccumulate<Metric>(chunk, centers, n_frames * tid / nWorkers,
-                                                n_frames * (tid + 1) / nWorkers, n_centers, dim, assignmentsPtr,
-                                                threadSums[tid].data(), threadCounts[tid].data());
-        };
-#if defined(USE_OPENMP)
-        omp_set_num_threads(n_threads);
-
-#pragma omp parallel
-        {
-            worker(static_cast<std::size_t>(omp_get_thread_num()), static_cast<std::size_t>(omp_get_num_threads()));
-        }
-#else
-        {
-            std::vector<deeptime::thread::scoped_thread> threads;
-            threads.reserve(nThreads);
-            for (std::size_t tid = 0; tid < nThreads; ++tid) {
-                threads.emplace_back(worker, tid, nThreads);
-            }
-        }
-#endif
-        for (std::size_t tid = 0; tid < nThreads; ++tid) {
-            if (threadSums[tid].empty()) {
-                continue;  // fewer threads than requested
-            }
-            std::transform(threadSums[tid].begin(), threadSums[tid].end(), newCentersPtr, newCentersPtr,
-                           std::plus<T>());
-            std::transform(threadCounts[tid].begin(), threadCounts[tid].end(), centers_counter.begin(),
-                           centers_counter.begin(), std::plus<std::size_t>());
-        }
-    }
-
-    for (std::size_t i = 0; i < n_centers; ++i) {
-        if (centers_counter[i] == 0) {
-            std::copy(centers + i * dim, centers + (i + 1) * dim, newCentersPtr + i * dim);
-        } else {
-            for (std::size_t j = 0; j < dim; ++j) {
-                newCentersPtr[i * dim + j] /= static_cast<T>(centers_counter[i]);
-            }
-        }
-    }
+    detail::meansOfAssignedFrames(accumulators, centers, n_centers, dim, newCenters.mutable_data());
 
     return std::make_tuple(newCenters, std::move(assignments));
 }
@@ -138,13 +330,18 @@ inline std::tuple<np_array_nfc<T>, int, int, np_array<T>> cluster_loop(
 
     std::vector<T> inertias;
     if (max_iter > 0) {
+        detail::checkShapes(np_chunk, np_centers);
         inertias.reserve(max_iter);
 
+        auto n_centers = static_cast<std::size_t>(np_centers.shape(0));
+        auto dim = static_cast<std::size_t>(np_chunk.shape(1));
+        detail::BoundedLloyd<Metric, T> lloyd(np_chunk.data(), static_cast<std::size_t>(np_chunk.shape(0)), dim,
+                                              n_centers, n_threads);
+        std::vector<T> centers(np_centers.data(), np_centers.data() + n_centers * dim);
+        std::vector<T> newCenters(n_centers * dim);
         do {
-            auto clusterResult = cluster<Metric>(np_chunk, currentCenters, n_threads);
-            currentCenters = std::get<0>(clusterResult);
-            const auto &assignments = std::get<1>(clusterResult);
-            auto cost = costFunction<Metric>(np_chunk, currentCenters, assignments, n_threads);
+            auto cost = lloyd.iterate(centers.data(), newCenters.data());
+            centers.swap(newCenters);
             inertias.push_back(cost);
             rel_change = (cost != 0.0) ? std::abs(cost - prev_cost) / cost : 0;
             prev_cost = cost;
@@ -160,6 +357,10 @@ inline std::tuple<np_array_nfc<T>, int, int, np_array<T>> cluster_loop(
 
             it += 1;
         } while (it < max_iter && !converged);
+
+        std::vector<std::size_t> shape = {n_centers, dim};
+        currentCenters = np_array_nfc<T>(shape);
+        std::copy(centers.begin(), centers.end(), currentCenters.mutable_data());
     }
     int res = max_iter <= 0 || converged ? 0 : 1;
     np_array<T> npInertias({static_cast<py::ssize_t>(inertias.size())});
