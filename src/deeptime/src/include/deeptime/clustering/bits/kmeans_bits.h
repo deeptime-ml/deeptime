@@ -110,18 +110,17 @@ inline void meansOfAssignedFrames(const std::vector<ThreadAccumulator<T>> &accum
  * Assigns frames [begin, end) to their closest center, adds each frame to the sum of its center and counts it.
  */
 template<typename Metric, typename T>
-inline void assignAndAccumulate(const T *chunk, const T *centers, std::size_t begin, std::size_t end,
-                                std::size_t n_centers, std::size_t dim, int *assignments, T *sums,
-                                std::size_t *counts) {
+inline void assignAndAccumulate(const T* chunk, const DistancesToPoints<Metric, T>& toCenters, std::size_t begin,
+                                std::size_t end, std::size_t dim, int *assignments, T *sums, std::size_t *counts) {
+    std::vector<T> distances(toCenters.size());
     for (auto i = begin; i < end; ++i) {
         const T *frame = chunk + i * dim;
+        toCenters.compute(frame, distances.data());
         std::size_t argMinDist = 0;
-        // the squared distance has the same argmin
-        auto minDist = Metric::compute_squared(frame, centers, dim);
-        for (std::size_t j = 1; j < n_centers; ++j) {
-            auto dist = Metric::compute_squared(frame, centers + j * dim, dim);
-            if (dist < minDist) {
-                minDist = dist;
+        auto minDist = distances[0];
+        for (std::size_t j = 1; j < distances.size(); ++j) {
+            if (distances[j] < minDist) {
+                minDist = distances[j];
                 argMinDist = j;
             }
         }
@@ -167,10 +166,12 @@ private:
         // rounding must not make a center look closer than it is
         const T inflated = 1 + 4 * roundoff;
         const T deflated = 1 - roundoff;
+        DistancesToPoints<Metric, T> toCenters(centers, n_centers, dim);
         runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
             accumulators[tid].reset(n_centers, dim);
             T *sums = accumulators[tid].sums.data();
             std::size_t *counts = accumulators[tid].counts.data();
+            std::vector<T> distances(n_centers);
             auto [begin, end] = threadRange(n_frames, tid, nWorkers);
             for (auto i = begin; i < end; ++i) {
                 const T *frame = chunk + i * dim;
@@ -178,7 +179,8 @@ private:
                 // written such that NaNs lead to a search
                 if (!(boundsValid && upper[i] * inflated < std::max(halfDistances[center], lower[i]))) {
                     T secondSquared;
-                    center = closestCenter(frame, centers, secondSquared);
+                    toCenters.compute(frame, distances.data());
+                    center = closestCenter(distances, secondSquared);
                     assignments[i] = static_cast<int>(center);
                     lower[i] = std::sqrt(secondSquared) * deflated;
                 }
@@ -192,14 +194,14 @@ private:
     }
 
     /**
-     * Index of the closest center, first one in case of ties, and the squared distance to the second closest.
+     * Index of the smallest squared distance, first one in case of ties, and the second smallest squared distance.
      */
-    std::size_t closestCenter(const T *frame, const T *centers, T &secondSquared) const {
+    static std::size_t closestCenter(const std::vector<T> &distances, T &secondSquared) {
         std::size_t argMinDist = 0;
-        auto minDist = Metric::compute_squared(frame, centers, dim);
+        auto minDist = distances[0];
         secondSquared = std::numeric_limits<T>::infinity();
-        for (std::size_t j = 1; j < n_centers; ++j) {
-            auto dist = Metric::compute_squared(frame, centers + j * dim, dim);
+        for (std::size_t j = 1; j < distances.size(); ++j) {
+            auto dist = distances[j];
             if (dist < minDist) {
                 secondSquared = minDist;
                 minDist = dist;
@@ -304,11 +306,12 @@ inline std::tuple<np_array<T>, np_array<int>> cluster(const np_array_nfc<T> &np_
     auto assignmentsPtr = assignments.mutable_data();
 
     std::vector<detail::ThreadAccumulator<T>> accumulators(static_cast<std::size_t>(std::max(n_threads, 1)));
+    DistancesToPoints<Metric, T> toCenters(centers, n_centers, dim);
     detail::runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
         accumulators[tid].reset(n_centers, dim);
         auto [begin, end] = detail::threadRange(n_frames, tid, nWorkers);
-        detail::assignAndAccumulate<Metric>(chunk, centers, begin, end, n_centers, dim, assignmentsPtr,
-                                            accumulators[tid].sums.data(), accumulators[tid].counts.data());
+        detail::assignAndAccumulate(chunk, toCenters, begin, end, dim, assignmentsPtr,
+                                    accumulators[tid].sums.data(), accumulators[tid].counts.data());
     });
 
     std::vector<std::size_t> shape = {n_centers, dim};
@@ -432,8 +435,20 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
     const dtype* dataPtr = data.data();
     dtype* centersPtr = centers.mutable_data();
 
-    // precompute xx
-    auto dataNormsSquared = precomputeXX(dataPtr, nFrames, dim);
+    // In few dimensions xx - 2xy + yy with precomputed xx is cheapest, otherwise the squared differences.
+    const bool useNorms = std::is_same<Metric, EuclideanMetric>::value && dim < 16;
+    std::unique_ptr<double[]> dataNormsSquared;
+    if (useNorms) {
+        dataNormsSquared = precomputeXX(dataPtr, nFrames, dim);
+    }
+    const double* frameNormsSquared = dataNormsSquared.get();
+    auto withNorms = [](const dtype* point, double pointNormSquared, const dtype* frame, double frameNormSquared,
+                        std::size_t dim) {
+        return squaredDistance<Metric>(point, frame, dim, pointNormSquared, frameNormSquared);
+    };
+    auto withoutNorms = [](const dtype* point, double, const dtype* frame, double, std::size_t dim) {
+        return squaredDifferences<Metric>(point, frame, dim);
+    };
 
     {
         // select first center random uniform
@@ -450,30 +465,102 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
     // one row of nFrames distances per candidate and one for the distances to the closest center so far
     std::unique_ptr<dtype[]> rows(new dtype[(nTrials + 1) * nFrames]);
     std::size_t currentRow = 0;
+    std::vector<dtype> candidatesCoords (nTrials * dim, 0);
+    std::vector<double> candidatesNormsSquared (nTrials, 0);
+    std::vector<double> candidatesPotentials (nTrials, 0);
+    std::vector<dtype*> candidatesRows (nTrials, nullptr);
+    // potentials are summed up per block of frames and then over the blocks, so that they do not depend on the
+    // number of threads
+    const std::size_t blockSize = 1024;
+    const auto nBlocks = (nFrames + blockSize - 1) / blockSize;
+    std::vector<double> blockPotentials (nBlocks * nTrials, 0);
+
+    // One pass over the frames: distance to each candidate, capped by the current distance, is written to the row
+    // of the candidate and summed up to its potential.
+    auto passOverFrames = [&](const auto &squaredDistanceToFrame, const auto &normSquaredOfFrame,
+                              std::size_t nCandidates) {
+        const dtype* distancesPtr = rows.get() + currentRow * nFrames;
+        for (std::size_t trial = 0; trial < nCandidates; ++trial) {
+            const dtype* coords = candidatesCoords.data() + trial * dim;
+            candidatesNormsSquared[trial] = std::inner_product(coords, coords + dim, coords, static_cast<double>(0));
+            // candidates write to the rows that do not hold the current distances
+            candidatesRows[trial] = rows.get() + (trial < currentRow ? trial : trial + 1) * nFrames;
+        }
+        std::fill(blockPotentials.begin(), blockPotentials.end(), 0.);
+#pragma omp parallel
+        {
+#ifdef USE_OPENMP
+            auto tid = static_cast<std::size_t>(omp_get_thread_num());
+            auto nWorkers = static_cast<std::size_t>(omp_get_num_threads());
+#else
+            std::size_t tid = 0, nWorkers = 1;
+#endif
+            // local copies, the loop below is too hot to go through the captured references
+            const dtype* const frames = dataPtr;
+            const dtype* const coords = candidatesCoords.data();
+            const double* const coordsNorms = candidatesNormsSquared.data();
+            dtype* const* const candidatesRowsPtr = candidatesRows.data();
+            double* const potentialsOfBlocks = blockPotentials.data();
+            const auto nDims = dim;
+            const auto potentialsPerBlock = nTrials;
+            auto [beginBlock, endBlock] = detail::threadRange(nBlocks, tid, nWorkers);
+            for (auto block = beginBlock; block < endBlock; ++block) {
+                double* const potentials = potentialsOfBlocks + block * potentialsPerBlock;
+                const auto end = std::min(nFrames, (block + 1) * blockSize);
+                for (auto frame = block * blockSize; frame < end; ++frame) {
+                    const dtype* frameCoords = frames + frame * nDims;
+                    auto frameNormSquared = normSquaredOfFrame(frame);
+                    auto currentDistance = distancesPtr[frame];
+                    for (std::size_t trial = 0; trial < nCandidates; ++trial) {
+                        auto dist = squaredDistanceToFrame(coords + trial * nDims, coordsNorms[trial], frameCoords,
+                                                           frameNormSquared, nDims);
+                        dist = std::min(dist, currentDistance);
+                        candidatesRowsPtr[trial][frame] = dist;
+                        potentials[trial] += dist;
+                    }
+                }
+            }
+        }
+        for (std::size_t trial = 0; trial < nCandidates; ++trial) {
+            double trialPotential{0};
+            for (std::size_t block = 0; block < nBlocks; ++block) {
+                trialPotential += blockPotentials[block * nTrials + trial];
+            }
+            candidatesPotentials[trial] = trialPotential;
+        }
+    };
+    auto distancesToCandidates = [&](std::size_t nCandidates) {
+        if (useNorms) {
+            passOverFrames(withNorms, [frameNormsSquared](std::size_t frame) { return frameNormsSquared[frame]; },
+                           nCandidates);
+        } else {
+            passOverFrames(withoutNorms, [](std::size_t) { return 0.; }, nCandidates);
+        }
+    };
+
     {
-        Distances<dtype> distances = computeDistances<true, Metric>(
-                centersPtr, 1, // 1 center picked
-                dataPtr, nFrames, // data set
-                dim, // dimension
-                nullptr, dataNormsSquared.get() // yy precomputed
-        );
-        std::copy(distances.begin(), distances.end(), rows.get());
+        // the first center is the only candidate and nothing caps its distances
+        std::fill(rows.get(), rows.get() + nFrames, std::numeric_limits<dtype>::max());
+        std::copy(centersPtr, centersPtr + dim, candidatesCoords.begin());
+        distancesToCandidates(1);
+        currentRow = 1;
     }
 
     double currentPotential {0};
     std::vector<double> distancesCumsum (nFrames, 0);
-    // summed in double, a float sum stops growing if there are many frames
+    // Summed in double, a float sum stops growing if there are many frames. xx - 2xy + yy can be slightly negative,
+    // which must not make the sum decrease as it is searched by bisection.
     auto updateCumsum = [&distancesCumsum, nFrames](const dtype* distances) {
         double sum = 0;
         for (std::size_t frame = 0; frame < nFrames; ++frame) {
-            sum += distances[frame];
+            sum += std::max(static_cast<double>(distances[frame]), 0.);
             distancesCumsum[frame] = sum;
         }
     };
 
     {
         // compute cumulative sum of distances and sum over all distances as last element of cumsum
-        updateCumsum(rows.get());
+        updateCumsum(rows.get() + currentRow * nFrames);
         currentPotential = distancesCumsum.back();
     }
 
@@ -481,19 +568,8 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
         return currentPotential * uniformReal(generator);
     };
 
-#ifdef USE_OPENMP
-    auto maxThreads = static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
-#else
-    std::size_t maxThreads = 1;
-#endif
-
     std::vector<double> trialValues (nTrials, 0);
     std::vector<std::size_t> candidatesIds (nTrials, 0);
-    std::vector<double> candidatesPotentials (nTrials, 0);
-    std::vector<dtype> candidatesCoords (nTrials * dim, 0);
-    std::vector<double> candidatesNormsSquared (nTrials, 0);
-    std::vector<dtype*> candidatesRows (nTrials, nullptr);
-    std::vector<double> threadPotentials (maxThreads * nTrials, 0);
     for(std::size_t c = 1; c < k; ++c) {
         // fill trial values with potential-weighted uniform dist.
         std::generate(std::begin(trialValues), std::end(trialValues), trialGenerator);
@@ -517,46 +593,7 @@ inline np_array<dtype> initKmeansPlusPlus(const np_array_nfc<dtype> &data, std::
             }
         }
 
-        const dtype* distancesPtr = rows.get() + currentRow * nFrames;
-        for (std::size_t trial = 0; trial < nTrials; ++trial) {
-            const dtype* coords = candidatesCoords.data() + trial * dim;
-            candidatesNormsSquared[trial] = std::inner_product(coords, coords + dim, coords, static_cast<double>(0));
-            // candidates write to the rows that do not hold the current distances
-            candidatesRows[trial] = rows.get() + (trial < currentRow ? trial : trial + 1) * nFrames;
-        }
-
-        // one pass over the frames: distance to each candidate, capped by the current distance, and its sum
-        std::fill(threadPotentials.begin(), threadPotentials.end(), 0.);
-#pragma omp parallel
-        {
-#ifdef USE_OPENMP
-            auto tid = static_cast<std::size_t>(omp_get_thread_num());
-            auto nWorkers = static_cast<std::size_t>(omp_get_num_threads());
-#else
-            std::size_t tid = 0, nWorkers = 1;
-#endif
-            std::vector<double> potentials (nTrials, 0);
-            for (std::size_t frame = nFrames * tid / nWorkers; frame < nFrames * (tid + 1) / nWorkers; ++frame) {
-                const dtype* frameCoords = dataPtr + frame * dim;
-                auto frameNormSquared = dataNormsSquared[frame];
-                auto currentDistance = distancesPtr[frame];
-                for (std::size_t trial = 0; trial < nTrials; ++trial) {
-                    auto dist = squaredDistance<Metric>(candidatesCoords.data() + trial * dim, frameCoords, dim,
-                                                        candidatesNormsSquared[trial], frameNormSquared);
-                    dist = std::min(dist, currentDistance);
-                    candidatesRows[trial][frame] = dist;
-                    potentials[trial] += dist;
-                }
-            }
-            std::copy(potentials.begin(), potentials.end(), threadPotentials.begin() + tid * nTrials);
-        }
-        for (std::size_t trial = 0; trial < nTrials; ++trial) {
-            double trialPotential{0};
-            for (std::size_t tid = 0; tid < maxThreads; ++tid) {
-                trialPotential += threadPotentials[tid * nTrials + trial];
-            }
-            candidatesPotentials[trial] = trialPotential;
-        }
+        distancesToCandidates(nTrials);
 
         // best candidate
         auto argminIt = std::min_element(candidatesPotentials.begin(), candidatesPotentials.end());

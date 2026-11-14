@@ -36,20 +36,19 @@ inline py::array_t<int> assign_chunk_to_centers(const np_array_nfc <T> &chunk,
 
     auto dtraj_buff = dtraj.template mutable_unchecked<1>();
     auto chunk_buff = chunk.template unchecked<2>();
-    auto centers_buff = centers.template unchecked<2>();
+    DistancesToPoints<Metric, T> toCenters(centers.data(), N_centers, input_dim);
 
 #ifdef USE_OPENMP
     /* Create a parallel thread block. */
     omp_set_num_threads(n_threads);
 #endif
 
-    #pragma omp parallel default(none) firstprivate(N_frames, N_centers, centers_buff, input_dim, chunk_buff, dtraj_buff, dists)
+    #pragma omp parallel default(none) firstprivate(N_frames, N_centers, chunk_buff, dtraj_buff, dists) shared(toCenters)
     {
         #pragma omp for
         for (size_t i = 0; i < N_frames; ++i) {
-            for (size_t j = 0; j < N_centers; ++j) {
-                dists[j] = Metric::template compute<T>(&chunk_buff(i, 0), &centers_buff(j, 0), input_dim);
-            }
+            // squared distances, the closest center is the same
+            toCenters.compute(&chunk_buff(i, 0), dists.data());
 
             {
                 T mindist = std::numeric_limits<T>::max();
@@ -89,6 +88,67 @@ dtype squaredDistance(const dtype *x, const dtype *y, std::size_t dim, double xx
         return result;
     } else {
         return Metric::template compute_squared<dtype>(x, y, dim);
+    }
+}
+
+template<typename Metric, typename dtype>
+dtype squaredDifferences(const dtype *x, const dtype *y, std::size_t dim) {
+    if constexpr (std::is_same<Metric, EuclideanMetric>::value) {
+        dtype sum = 0;
+        #pragma omp simd reduction(+:sum)
+        for (std::size_t d = 0; d < dim; ++d) {
+            auto difference = x[d] - y[d];
+            sum += difference * difference;
+        }
+        return sum;
+    } else {
+        return Metric::template compute_squared<dtype>(x, y, dim);
+    }
+}
+
+template<typename Metric, typename dtype>
+DistancesToPoints<Metric, dtype>::DistancesToPoints(const dtype *points, std::size_t nPoints, std::size_t dim)
+        : points(points), nPoints(nPoints), dim(dim) {
+    if constexpr (std::is_same<Metric, EuclideanMetric>::value) {
+        if (nPoints >= minPointsTransposed) {
+            transposed.resize(nPoints * dim);
+            for (std::size_t i = 0; i < nPoints; ++i) {
+                for (std::size_t d = 0; d < dim; ++d) {
+                    transposed[d * nPoints + i] = points[i * dim + d];
+                }
+            }
+        }
+    }
+}
+
+template<typename Metric, typename dtype>
+void DistancesToPoints<Metric, dtype>::compute(const dtype *x, dtype *out) const {
+    if constexpr (std::is_same<Metric, EuclideanMetric>::value) {
+        const auto n = nPoints;
+        if (!transposed.empty()) {
+            const dtype *coordinate = transposed.data();
+            {
+                const auto x0 = x[0];
+                #pragma omp simd
+                for (std::size_t i = 0; i < n; ++i) {
+                    auto difference = x0 - coordinate[i];
+                    out[i] = difference * difference;
+                }
+            }
+            for (std::size_t d = 1; d < dim; ++d) {
+                const auto xd = x[d];
+                coordinate += n;
+                #pragma omp simd
+                for (std::size_t i = 0; i < n; ++i) {
+                    auto difference = xd - coordinate[i];
+                    out[i] += difference * difference;
+                }
+            }
+            return;
+        }
+    }
+    for (std::size_t i = 0; i < nPoints; ++i) {
+        out[i] = squaredDifferences<Metric>(x, points + i * dim, dim);
     }
 }
 
