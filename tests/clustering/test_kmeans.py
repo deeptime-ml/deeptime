@@ -145,7 +145,8 @@ def test_loop_equals_single_steps(dtype, n_threads, data):
     loop_centers, _, iterations, inertias = impl.kmeans.cluster_loop(X, centers.copy(), n_threads, n_iter, -1., None)
     assert_equal(iterations, n_iter)
     for inertia in inertias:
-        centers, assignments = impl.kmeans.cluster(X, centers, n_threads)
+        centers, _ = impl.kmeans.cluster(X, centers, n_threads)
+        assignments = impl.assign(X, centers, n_threads)
         np.testing.assert_allclose(inertia, np.sum((X - centers[assignments]) ** 2, dtype=np.float64), rtol=1e-4)
     assert_equal(loop_centers, centers)
 

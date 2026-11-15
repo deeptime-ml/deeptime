@@ -148,18 +148,10 @@ public:
               roundoff(static_cast<T>(dim + 8) * std::numeric_limits<T>::epsilon()) {}
 
     /**
-     * Assigns the frames to centers, writes the means of the assigned frames to newCenters and returns the sum of
-     * their squared distances to these means. From the second call on, centers must be the newCenters of the
-     * previous call.
+     * Assigns the frames to their closest centers and returns the sum of squared distances to them. From the second
+     * call on, centers must be the newCenters of the previous update.
      */
-    T iterate(const T *centers, T *newCenters) {
-        assign(centers);
-        meansOfAssignedFrames(accumulators, centers, n_centers, dim, newCenters);
-        return updateBounds(centers, newCenters);
-    }
-
-private:
-    void assign(const T *centers) {
+    T assign(const T *centers) {
         for (auto &accumulator : accumulators) {
             accumulator.active = false;
         }
@@ -172,6 +164,7 @@ private:
             T *sums = accumulators[tid].sums.data();
             std::size_t *counts = accumulators[tid].counts.data();
             std::vector<T> distances(n_centers);
+            T cost = 0;
             auto [begin, end] = threadRange(n_frames, tid, nWorkers);
             for (auto i = begin; i < end; ++i) {
                 const T *frame = chunk + i * dim;
@@ -183,15 +176,36 @@ private:
                     center = closestCenter(distances, secondSquared);
                     assignments[i] = static_cast<int>(center);
                     lower[i] = std::sqrt(secondSquared) * deflated;
+                    upper[i] = Metric::compute(frame, centers + center * dim, dim);
                 }
+                // otherwise upper[i] is the exact distance to the center, see updateBounds
+                cost += upper[i] * upper[i];
                 ++counts[center];
                 T *sum = sums + center * dim;
                 for (std::size_t d = 0; d < dim; ++d) {
                     sum[d] += frame[d];
                 }
             }
+            accumulators[tid].cost = cost;
         });
+        T cost = 0;
+        for (const auto &accumulator : accumulators) {
+            if (accumulator.active) {
+                cost += accumulator.cost;
+            }
+        }
+        return cost;
     }
+
+    /**
+     * Writes the means of the frames assigned by the last call to assign to newCenters.
+     */
+    void update(const T *centers, T *newCenters) {
+        meansOfAssignedFrames(accumulators, centers, n_centers, dim, newCenters);
+        updateBounds(centers, newCenters);
+    }
+
+private:
 
     /**
      * Index of the smallest squared distance, first one in case of ties, and the second smallest squared distance.
@@ -213,7 +227,7 @@ private:
         return argMinDist;
     }
 
-    T updateBounds(const T *centers, const T *newCenters) {
+    void updateBounds(const T *centers, const T *newCenters) {
         // largest and second largest distance a center moved
         std::size_t farthest = 0;
         T farthestMovement = 0;
@@ -234,31 +248,17 @@ private:
             }
         }
 
-        for (auto &accumulator : accumulators) {
-            accumulator.active = false;
-        }
         const T deflated = 1 - 2 * std::numeric_limits<T>::epsilon();
         runThreads(n_threads, [&](std::size_t tid, std::size_t nWorkers) {
-            T cost = 0;
             auto [begin, end] = threadRange(n_frames, tid, nWorkers);
             for (auto i = begin; i < end; ++i) {
                 auto center = static_cast<std::size_t>(assignments[i]);
-                auto distance = Metric::compute(chunk + i * dim, newCenters + center * dim, dim);
-                cost += distance * distance;
-                upper[i] = distance;
+                upper[i] = Metric::compute(chunk + i * dim, newCenters + center * dim, dim);
                 // the other centers came closer by at most the largest movement among them
                 auto movement = center == farthest ? secondMovement : farthestMovement;
                 lower[i] = std::max(lower[i] - movement, static_cast<T>(0)) * deflated;
             }
-            accumulators[tid].cost = cost;
-            accumulators[tid].active = true;
         });
-        T cost = 0;
-        for (const auto &accumulator : accumulators) {
-            if (accumulator.active) {
-                cost += accumulator.cost;
-            }
-        }
 
         // half the distance of each center to its closest other center
         runThreads(n_centers < 256 ? 1 : n_threads, [&](std::size_t tid, std::size_t nWorkers) {
@@ -274,7 +274,6 @@ private:
                 halfDistances[j] = closest / 2 * (1 - roundoff);
             }
         });
-        return cost;
     }
 
     const T *chunk;
@@ -342,9 +341,12 @@ inline std::tuple<np_array_nfc<T>, int, int, np_array<T>> cluster_loop(
                                               n_centers, n_threads);
         std::vector<T> centers(np_centers.data(), np_centers.data() + n_centers * dim);
         std::vector<T> newCenters(n_centers * dim);
+        lloyd.assign(centers.data());
         do {
-            auto cost = lloyd.iterate(centers.data(), newCenters.data());
+            lloyd.update(centers.data(), newCenters.data());
             centers.swap(newCenters);
+            // cost of the new centers with the frames assigned to them
+            auto cost = lloyd.assign(centers.data());
             inertias.push_back(cost);
             rel_change = (cost != 0.0) ? std::abs(cost - prev_cost) / cost : 0;
             prev_cost = cost;
