@@ -149,16 +149,17 @@ def twostep_count_matrix(dtrajs, lag, N):
             rows.append(dtraj[0:-2 * lag])
             states.append(dtraj[lag:-lag])
             cols.append(dtraj[2 * lag:])
-    row = np.concatenate(rows)
-    col = np.concatenate(cols)
+    # Combine the endpoints before allocating the other COO buffers.
+    pair = N * np.concatenate(rows) + np.concatenate(cols)
     state = np.concatenate(states)
-    data = np.ones(row.size)
-    # Transform the rows and cols into a single list with N*+2 possible values:
-    pair = N * row + col
+    # A duplicate count is bounded by the total number of transitions.
+    data = np.ones(pair.size, dtype=np.min_scalar_type(pair.size))
     # Estimate sparse matrix:
     C2t = scipy.sparse.coo_array((data, (pair, state)), shape=(N * N, N))
 
-    return C2t.tocsc()
+    del pair, state, data
+    C2t = C2t.tocsc()
+    return C2t.astype(float)
 
 
 def rank_decision(smean, sdev, tol=10.0):
