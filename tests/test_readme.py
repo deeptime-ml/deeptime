@@ -60,7 +60,7 @@ def test_readme_code_block(code):
         np.testing.assert_allclose(namespace["msm"].timescales(k=1), 16.2, rtol=0.1)
     if "hmm" in namespace:
         np.testing.assert_allclose(namespace["hmm"].transition_model.timescales(), 16.2, rtol=0.1)
-    # The VAMPnet example claims a VAMP-2 score of about 1.77 where linear VAMP reaches 1.28.
+    # The VAMPnet example claims a VAMP-2 score of about 1.79 where linear VAMP reaches 1.28.
     if "vampnet" in namespace:
         from deeptime.decomposition import VAMP
         score = VAMP(lagtime=1, observable_transform=namespace["vampnet"]).fit_fetch(namespace["traj"]).score(2)
