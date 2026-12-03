@@ -81,9 +81,9 @@ _, traj = sqrt_model(n_samples=10000, seed=17)  # two metastable states that are
 dataset = TrajectoryDataset(lagtime=1, trajectory=traj.astype('float32'))
 loader = torch.utils.data.DataLoader(dataset, batch_size=512, shuffle=True)
 lobe = torch.nn.Sequential(torch.nn.Linear(2, 32), torch.nn.ELU(), torch.nn.Linear(32, 2), torch.nn.Softmax(dim=1))
-vampnet = VAMPNet(lobe=lobe, learning_rate=1e-3).fit(loader, n_epochs=20).fetch_model()
+vampnet = VAMPNet(lobe=lobe, learning_rate=5e-3).fit(loader, n_epochs=20).fetch_model()
 
-print(VAMP(lagtime=1, observable_transform=vampnet).fit_fetch(traj).score(2))  # ≈ 1.77
+print(VAMP(lagtime=1, observable_transform=vampnet).fit_fetch(traj).score(2))  # ≈ 1.79
 print(VAMP(lagtime=1, dim=1).fit_fetch(traj).score(2))  # ≈ 1.28, linear VAMP cannot resolve the two states
 ```
 
