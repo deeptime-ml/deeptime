@@ -26,3 +26,9 @@ class TestTransitionMatrix(unittest.TestCase):
         """Small test cases"""
         log = log_likelihood(self.C1, self.T1)
         assert_allclose(log, np.log(0.8 * 0.2 ** 3 * 0.9 ** 3 * 0.1))
+
+    def test_sparse_array(self):
+        C = scipy.sparse.csr_array(self.C1)
+        T = scipy.sparse.csr_array(self.T1)
+        log = log_likelihood(C, T)
+        assert_allclose(log, np.log(0.8 * 0.2 ** 3 * 0.9 ** 3 * 0.1))
