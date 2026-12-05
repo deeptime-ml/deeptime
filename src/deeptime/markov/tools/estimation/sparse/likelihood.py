@@ -10,8 +10,8 @@ def log_likelihood(C, T):
     C = C.tocsr()
     T = T.tocsr()
     ind = np.nonzero(C)
-    relT = np.array(T[ind])[0, :]
+    relT = np.asarray(T[ind]).ravel()
     relT = np.log(relT)
-    relC = np.array(C[ind])[0, :]
+    relC = np.asarray(C[ind]).ravel()
 
     return relT.dot(relC)
