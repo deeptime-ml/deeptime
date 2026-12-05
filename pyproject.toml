@@ -108,7 +108,7 @@ DEEPTIME_BUILD_CPP_TESTS = "OFF"
 
 [tool.pytest.ini_options]
 filterwarnings = ["once", "ignore::UserWarning"]
-markers = ["fuzz: Hypothesis property test that runs for --fuzz-seconds"]
+markers = ["fuzz: fuzz test, in CI run by a separate job; Hypothesis properties run for --fuzz-seconds"]
 
 [tool.setuptools_scm]
 
