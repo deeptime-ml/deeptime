@@ -136,7 +136,8 @@ inline void assignAndAccumulate(const T* chunk, const DistancesToPoints<Metric, 
 /**
  * Lloyd iterations that only search for the closest center of a frame if it may have changed. This is decided by
  * an upper bound on the distance of a frame to its center and a lower bound on its distance to all other centers
- * (Hamerly, SDM 2010). Assignments and centers are the same as without the bounds.
+ * (Hamerly, SDM 2010). Assignments and centers are the same as without the bounds. Only the Euclidean metric uses the
+ * bounds, for other metrics every frame is searched.
  */
 template<typename Metric, typename T>
 class BoundedLloyd {
@@ -202,7 +203,9 @@ public:
      */
     void update(const T *centers, T *newCenters) {
         meansOfAssignedFrames(accumulators, centers, n_centers, dim, newCenters);
-        updateBounds(centers, newCenters);
+        if constexpr (useBounds) {
+            updateBounds(centers, newCenters);
+        }
     }
 
 private:
@@ -286,6 +289,8 @@ private:
     std::vector<ThreadAccumulator<T>> accumulators;
     // relative error allowed for a computed distance
     T roundoff;
+    // the bounds need the triangle inequality and distances that round like the Euclidean ones
+    static constexpr bool useBounds = std::is_same<Metric, EuclideanMetric>::value;
     bool boundsValid {false};
 };
 
