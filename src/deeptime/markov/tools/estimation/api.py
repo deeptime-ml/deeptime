@@ -1014,10 +1014,8 @@ def log_likelihood(C, T):
         # use the dense likelihood calculator for all other cases
         # if a mix of dense/sparse C/T matrices is used, then both
         # will be converted to ndarrays.
-        if not isinstance(C, np.ndarray):
-            C = np.array(C)
-        if not isinstance(T, np.ndarray):
-            T = np.array(T)
+        C = C.toarray() if issparse(C) else np.asarray(C)
+        T = T.toarray() if issparse(T) else np.asarray(T)
         # computation is still efficient, because we only use terms
         # for nonzero elements of T
         nz = np.nonzero(T)

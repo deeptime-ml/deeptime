@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+import pytest
 from tests.markov.tools.numeric import assert_allclose
 import scipy.sparse
 
@@ -32,3 +33,17 @@ class TestTransitionMatrix(unittest.TestCase):
         T = scipy.sparse.csr_array(self.T1)
         log = log_likelihood(C, T)
         assert_allclose(log, np.log(0.8 * 0.2 ** 3 * 0.9 ** 3 * 0.1))
+
+
+@pytest.mark.parametrize("sparse_fmt", [scipy.sparse.csr_matrix, scipy.sparse.csr_array, scipy.sparse.coo_array])
+@pytest.mark.parametrize("sparse_arg", ["C", "T"])
+def test_mixed_dense_sparse(sparse_fmt, sparse_arg):
+    C = np.array([[58, 7, 0], [6, 0, 4], [0, 3, 21]])
+    T = np.array([[0.9, 0.1, 0.0], [0.5, 0.0, 0.5], [0.0, 0.1, 0.9]])
+    nz = C.nonzero()
+    expected = np.dot(C[nz], np.log(T[nz]))
+    if sparse_arg == "C":
+        C = sparse_fmt(C)
+    else:
+        T = sparse_fmt(T)
+    assert_allclose(log_likelihood(C, T), expected)
