@@ -80,6 +80,47 @@ private:
 template<typename dtype>
 std::unique_ptr<double[]> precomputeXX(const dtype *xs, std::size_t nXs, std::size_t dim);
 
+/**
+ * Squared distance of x and y. The Euclidean metric uses the squared norms xx and yy, other metrics ignore them.
+ */
+template<typename Metric, typename dtype>
+dtype squaredDistance(const dtype *x, const dtype *y, std::size_t dim, double xx, double yy);
+
+/**
+ * Squared distance of x and y. For the Euclidean metric summed up in the precision of the input, which is faster
+ * for float than the detour over double of compute_squared.
+ */
+template<typename Metric, typename dtype>
+dtype squaredDifferences(const dtype *x, const dtype *y, std::size_t dim);
+
+/**
+ * Squared distances of single points to a fixed set of points, in the precision of the input. For the Euclidean
+ * metric and many points, the points are stored one coordinate after the other so that the loop over them vectorizes.
+ */
+template<typename Metric, typename dtype>
+class DistancesToPoints {
+public:
+    /**
+     * @param points nPoints x dim array, has to outlive this object
+     */
+    DistancesToPoints(const dtype *points, std::size_t nPoints, std::size_t dim);
+
+    [[nodiscard]] std::size_t size() const { return nPoints; }
+
+    /**
+     * Writes the squared distances of x to the points to out, which has size() elements.
+     */
+    void compute(const dtype *x, dtype *out) const;
+
+private:
+    // with fewer points the loop over the dimension vectorizes better
+    static constexpr std::size_t minPointsTransposed = 16;
+
+    const dtype *points;
+    std::size_t nPoints, dim;
+    std::vector<dtype> transposed;
+};
+
 template<bool squared, typename Metric, typename dtype>
 Distances<dtype> computeDistances(const dtype *xs, std::size_t nXs,
                                   const dtype *ys, std::size_t nYs, std::size_t dim, const double *xxPrecomputed,

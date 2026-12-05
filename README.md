@@ -146,8 +146,8 @@ estimator/model interfaces, how to build from source and how to run the tests.
 
 ### Fuzz tests
 
-Property tests marked `fuzz` use [Hypothesis](https://hypothesis.readthedocs.io) and run for about a second
-each in the regular test suite. To fuzz them for longer, select them with `-m fuzz` and give a time budget
+Property tests marked `fuzz` use [Hypothesis](https://hypothesis.readthedocs.io); CI runs them for about a
+second each in a separate job. To fuzz them for longer, select them with `-m fuzz` and give a time budget
 per test:
 
 ```bash

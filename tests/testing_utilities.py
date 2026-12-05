@@ -147,21 +147,38 @@ def estimate_markov_model(lagtime, data, hidden, bayesian, n_hidden=2, return_es
     return (est, est.fetch_model()) if return_estimator else est.fetch_model()
 
 
-def fuzz(test, examples_per_round=50):
-    """Turns an argument-free Hypothesis test into a pytest test that runs rounds of `examples_per_round` examples
-    until --fuzz-seconds are spent; at least one round. Marked `fuzz`, so `pytest -m fuzz` selects all of them."""
+def fuzz(*strategies, first_round=10):
+    """Like hypothesis.given, as a pytest test (marked `fuzz`) that generates examples until --fuzz-seconds are
+    spent, at least `first_round` of them. Explicit and saved examples run once, at the start. The property itself
+    stays callable as the attribute `check` of the test."""
+    import functools
     import pytest
-    from hypothesis import settings, HealthCheck
+    from hypothesis import given, settings, HealthCheck, Phase
 
-    rounds = settings(max_examples=examples_per_round, derandomize=False, deadline=None, print_blob=True,
-                      suppress_health_check=[HealthCheck.too_slow])(test)
+    def decorate(fn):
+        def run(max_examples, phases):
+            # a fresh function per round: hypothesis allows only one settings object per test
+            @functools.wraps(fn)
+            def body(*args, **kwargs):
+                return fn(*args, **kwargs)
+            given(*strategies)(settings(max_examples=max_examples, phases=phases, derandomize=False, deadline=None,
+                                        print_blob=True, suppress_health_check=[HealthCheck.too_slow])(body))()
 
-    def wrapper(request):
-        stop = time.monotonic() + request.config.getoption("fuzz_seconds")
-        rounds()
-        while time.monotonic() < stop:
-            rounds()
+        def test(request):
+            stop = time.monotonic() + request.config.getoption("fuzz_seconds")
+            examples, phases = first_round, tuple(Phase)
+            while True:
+                start = time.monotonic()
+                run(examples, phases)
+                now = time.monotonic()
+                if now >= stop:
+                    return
+                per_example = (now - start) / examples
+                examples = max(1, min(10 * examples, int((stop - now) / max(per_example, 1e-4))))
+                phases = tuple(p for p in Phase if p not in (Phase.explicit, Phase.reuse))
 
-    wrapper.__name__, wrapper.__qualname__, wrapper.__doc__ = test.__name__, test.__qualname__, test.__doc__
-    wrapper.__module__ = test.__module__
-    return pytest.mark.fuzz(wrapper)
+        test.__name__, test.__qualname__, test.__doc__ = fn.__name__, fn.__qualname__, fn.__doc__
+        test.__module__ = fn.__module__
+        test.check = fn
+        return pytest.mark.fuzz(test)
+    return decorate

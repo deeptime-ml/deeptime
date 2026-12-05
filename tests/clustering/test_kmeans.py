@@ -103,6 +103,54 @@ def test_3gaussian_1d_singletraj(seed, init_strategy):
     np.testing.assert_almost_equal(model1.inertia, model1.score(X), decimal=4)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n_frames", [3, 2000])
+def test_step_independent_of_n_threads(dtype, n_frames):
+    data = np.random.RandomState(42).normal(size=(n_frames, 3)).astype(dtype)
+    # the last center is too far away to get a frame and has to stay where it is
+    centers = np.concatenate([data[:2], np.full((1, 3), 100, dtype=dtype)])
+    impl = dt.clustering.metrics['euclidean']
+    ref_centers, ref_assignments = impl.kmeans.cluster(data, centers, 1)
+    assert_equal(ref_centers[-1], centers[-1])
+    for n_threads in (0, 2, 5, 16):
+        new_centers, assignments = impl.kmeans.cluster(data, centers, n_threads)
+        assert_equal(assignments, ref_assignments)
+        np.testing.assert_allclose(new_centers, ref_centers, rtol=1e-5 if dtype == np.float32 else 1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n_frames", [10, 2000])
+def test_kmeans_plusplus_independent_of_n_jobs(dtype, n_frames):
+    data = np.random.RandomState(42).normal(size=(n_frames, 3)).astype(dtype)
+    ref_centers = dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=1)
+    for n_jobs in (2, 5, 16):
+        assert_equal(dt.clustering.kmeans_plusplus(data, 7, seed=17, n_jobs=n_jobs), ref_centers)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n_threads", [1, 3])
+@pytest.mark.parametrize("data", ["blobs", "grid"])
+def test_loop_equals_single_steps(dtype, n_threads, data):
+    # the loop skips frames whose center cannot have changed, the single step does not
+    if data == "blobs":
+        X = make_blobs(n_samples=2000, random_state=3, centers=5, n_features=3)[0].astype(dtype)
+    else:
+        # frames with the same distance to several centers
+        X = np.stack(np.meshgrid(np.arange(20), np.arange(20)), -1).reshape(-1, 2).astype(dtype)
+    centers = X[np.random.RandomState(4).choice(len(X), 12, replace=False)].copy()
+    centers[1] = centers[0]  # two centers coincide
+    centers[-1] = 1000  # never gets a frame
+    impl = dt.clustering.metrics['euclidean']
+    n_iter = 15
+    loop_centers, _, iterations, inertias = impl.kmeans.cluster_loop(X, centers.copy(), n_threads, n_iter, -1., None)
+    assert_equal(iterations, n_iter)
+    for inertia in inertias:
+        centers, _ = impl.kmeans.cluster(X, centers, n_threads)
+        assignments = impl.assign(X, centers, n_threads)
+        np.testing.assert_allclose(inertia, np.sum((X - centers[assignments]) ** 2, dtype=np.float64), rtol=1e-4)
+    assert_equal(loop_centers, centers)
+
+
 def test_kmeans_model_direct():
     m = dt.clustering.KMeansModel(np.random.normal(size=(3, 3)), 'euclidean')
     np.testing.assert_equal(m.inertias, None)
