@@ -85,3 +85,11 @@ def test_cktest_sparse(dtraj, bayesian):
     assert np.isrealobj(cktests[1].predictions)
     assert_allclose(cktests[1].predictions, cktests[0].predictions, atol=1e-6)
     assert_allclose(cktests[1].estimates, cktests[0].estimates, atol=1e-6)
+
+
+def test_cktest_sparse_fractional_lag_multiple():
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [dt.markov.msm.MaximumLikelihoodMSM(sparse=True).fit_fetch(
+        dt.markov.TransitionCountEstimator(lag, 'effective', sparse=True).fit_fetch(dtraj)) for lag in [2, 3]]
+    with pytest.raises(ValueError, match="sparse transition matrix"):
+        models[0].ck_test(models, n_metastable_sets=2)

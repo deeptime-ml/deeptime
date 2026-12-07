@@ -515,12 +515,16 @@ class MarkovStateModel(Model):
         if power == 0:
             transition_matrix = np.eye(self.n_states) if not self.sparse else identity(self.n_states)
         else:
+            integer_power = np.issubdtype(type(power), np.integer)
             if self.sparse:
+                if not integer_power:
+                    raise ValueError("Fractional powers of a sparse transition matrix are not supported. Use an "
+                                     "integer power (in a CK test: lag times that are integer multiples of the "
+                                     "test model's lag time) or a dense model.")
                 transition_matrix = self.transition_matrix.copy()
                 for _ in range(power - 1):
                     transition_matrix = transition_matrix @ self.transition_matrix
             else:
-                integer_power = np.issubdtype(type(power), np.integer)
                 if integer_power:
                     ev_pow = np.power(self.eigenvalues(), power)
                 else:
