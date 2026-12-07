@@ -258,6 +258,16 @@ def test_cktest():
     np.testing.assert_almost_equal(ck_test.predictions, ck_test.estimates, decimal=1)
 
 
+def test_cktest_n_observables():
+    traj = ellipsoids().observations(n_steps=10000)
+    models = [VAMP(lag).fit_fetch(traj) for lag in np.arange(1, 5)]
+    ck_test = models[0].ck_test(models, n_observables=1)
+    np.testing.assert_equal(ck_test.predictions.shape, (5, 1, 1))
+    with pytest.warns(UserWarning):
+        ck_test = models[0].ck_test(models, n_observables=3)
+    np.testing.assert_equal(ck_test.predictions.shape, (5, 2, 2))
+
+
 class TestVAMPModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

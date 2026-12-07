@@ -737,13 +737,13 @@ class CovarianceKoopmanModel(TransferOperatorModel):
         """
         test_model = self if test_model is None else test_model
         if n_observables is not None:
-            if n_observables > test_model.dim:
+            if n_observables > test_model.output_dimension:
                 import warnings
                 warnings.warn('Selected singular functions as observables but dimension '
                               'is lower than requested number of observables.')
-                n_observables = test_model.dim
+                n_observables = test_model.output_dimension
         else:
-            n_observables = test_model.dim
+            n_observables = test_model.output_dimension
 
         if isinstance(observables, str) and observables == 'phi':
             observables = test_model.singular_vectors_right[:, :n_observables]
