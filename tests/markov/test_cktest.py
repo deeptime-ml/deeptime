@@ -60,3 +60,12 @@ def test_cktest_err_est_sample_counts(hidden):
         cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=True)
     n_samples = [len(m.samples) for m in models]
     assert_equal([len(s) for s in cktest.estimates_samples], [1] + n_samples)
+
+
+@pytest.mark.parametrize("bayesian", [False, True])
+def test_cktest_integer_lag_multiples(bayesian):
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [estimate_markov_model(lag, dtraj, hidden=False, bayesian=bayesian) for lag in np.arange(1, 4)]
+    cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=bayesian)
+    assert np.isrealobj(cktest.predictions)
+    assert all(np.isrealobj(s) for s in cktest.predictions_samples)

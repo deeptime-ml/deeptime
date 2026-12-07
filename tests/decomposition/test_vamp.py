@@ -268,6 +268,13 @@ def test_cktest_n_observables():
     np.testing.assert_equal(ck_test.predictions.shape, (5, 2, 2))
 
 
+def test_cktest_integer_lag_multiples():
+    traj = ellipsoids().observations(n_steps=10000)
+    models = [VAMP(lag).fit_fetch(traj) for lag in np.arange(1, 5)]
+    ck_test = models[0].ck_test(models)
+    assert np.isrealobj(ck_test.predictions)
+
+
 class TestVAMPModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

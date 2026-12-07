@@ -253,11 +253,12 @@ def ck_test(models, observable: Observable, test_model=None, include_lag0=True, 
     predictions_samples = []
     reference_lagtime = test_model.lagtime
     for lagtime in progress(lagtimes):
-        predictions.append(observable(test_model, mlag=lagtime / reference_lagtime))
+        mlag = int(lagtime // reference_lagtime) if lagtime % reference_lagtime == 0 else lagtime / reference_lagtime
+        predictions.append(observable(test_model, mlag=mlag))
         if is_bayesian:
             obs = []
             for sample in test_model.samples:
-                obs.append(observable(sample, mlag=lagtime / reference_lagtime))
+                obs.append(observable(sample, mlag=mlag))
             predictions_samples.append(obs)
 
     if include_lag0:
