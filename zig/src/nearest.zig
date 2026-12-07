@@ -3,172 +3,174 @@ const std = @import("std");
 const simd = @import("simd.zig");
 const centers = @import("centers.zig");
 
-/// a: one frame, squared differences. b: four frames in the dot form, exact search when too close to call.
-/// c: several frames, squared differences.
-pub const Variant = enum(c_int) { a = 0, b = 1, c = 2 };
-const Form = enum { sqdiff, dot };
-
-// F frames at once against R vectors of centers
-const Blocking = struct { form: Form, F: usize, R: usize };
-
-fn blocking(comptime v: Variant) Blocking {
-    return switch (v) {
-        .a => .{ .form = .sqdiff, .F = 1, .R = 4 },
-        .b => if (simd.registers == 32) .{ .form = .dot, .F = 4, .R = 4 } else .{ .form = .dot, .F = 4, .R = 2 },
-        .c => if (simd.registers == 32) .{ .form = .sqdiff, .F = 4, .R = 4 } else .{ .form = .sqdiff, .F = 2, .R = 3 },
-    };
-}
-
-/// Frames the dot form handed to the exact search.
-pub var fallbacks: std.atomic.Value(u64) = .init(0);
-
 pub fn Nearest(comptime T: type) type {
     return struct {
         const Vec = simd.Vec(T);
         const V = Vec.V;
         const W = Vec.len;
-        const eps = std.math.floatEps(T);
-        const inf = std.math.inf(T);
         const Table = centers.Table(T);
+        const eps = std.math.floatEps(T);
 
-        /// Closest center (first on ties), its value, and the second smallest value.
+        /// Frames that `search` takes at once.
+        pub const batch = 4;
+        // vectors of centers a batch takes at once: the sums have to fit the registers
+        const batch_vectors = if (simd.registers == 32) 4 else 2;
+        // the same for a single frame
+        const single_vectors = 4;
+
+        // sqdiff sums squared differences: squared distances. dot adds products with the scaled centers to their
+        // norms: squared distances less the squared norm of the frame, cheaper and less exact.
+        const Form = enum { sqdiff, dot };
+
+        /// The closest center (the first one on ties), its value, and the second smallest value.
         pub const Hit = struct { index: usize, first: T, second: T };
 
-        // per lane: the smallest value seen, the second smallest, and the id that came with the smallest
+        // per lane: the smallest value seen, the second smallest, and the center of the smallest
         const Smallest = struct {
             first: V = Vec.infinity,
             second: V = Vec.infinity,
-            // ids are floats so that one mask selects values and ids
-            id: V = Vec.splat(-1),
+            index: Vec.IndexV = @splat(0),
 
-            inline fn add(self: *Smallest, v: V, ids: V) void {
-                const lt = v < self.first;
-                const mx = Vec.select(lt, self.first, v);
-                self.second = Vec.select(mx < self.second, mx, self.second);
-                self.first = Vec.select(lt, v, self.first);
-                self.id = Vec.select(lt, ids, self.id);
+            inline fn add(self: *Smallest, v: V, index: Vec.IndexV) void {
+                const smaller = v < self.first;
+                const loser = Vec.select(smaller, self.first, v);
+                self.second = Vec.select(loser < self.second, loser, self.second);
+                self.first = Vec.select(smaller, v, self.first);
+                self.index = Vec.select(smaller, index, self.index);
             }
 
-            // over all lanes; index 0 if no value compared smaller, as with NaN
+            // over the lanes; center 0 if no value compared smaller, as with NaN
             inline fn hit(self: *const Smallest) Hit {
-                const lo = Vec.min(self.first);
-                const win = Vec.min(Vec.select(self.first == Vec.splat(lo), self.id, Vec.infinity));
-                const s1 = Vec.min(self.second);
-                const s2 = Vec.min(Vec.select(self.id == Vec.splat(win), Vec.infinity, self.first));
-                return .{ .index = if (win >= 0 and win < inf) @intFromFloat(win) else 0, .first = lo, .second = @min(s1, s2) };
+                const first = Vec.min(self.first);
+                const index = Vec.min(Vec.select(self.first == Vec.splat(first), self.index, Vec.no_index));
+                const winner: Vec.IndexV = @splat(index);
+                const runner_up = Vec.min(Vec.select(self.index == winner, Vec.infinity, self.first));
+                return .{ .index = @intCast(index), .first = first, .second = @min(Vec.min(self.second), runner_up) };
             }
         };
 
-        // adds coordinate d to the sums of F frames against the R vectors of centers at base
-        inline fn addDim(comptime form: Form, comptime F: usize, comptime R: usize, base: [*]const T, fr: [F][*]const T, d: usize, acc: *[F][R]V) void {
-            var c: [R]V = undefined;
-            inline for (0..R) |r| c[r] = Vec.load(base + r * W);
-            inline for (0..F) |f| {
-                const x = Vec.splat(fr[f][d]);
-                inline for (0..R) |r| {
-                    if (form == .dot) {
-                        acc[f][r] = Vec.mulAdd(x, c[r], acc[f][r]);
-                    } else {
-                        const df = x - c[r];
-                        acc[f][r] = Vec.mulAdd(df, df, acc[f][r]);
+        // The sums of F frames at once against vectors of centers, and the smallest of them per frame.
+        // fixed_dim is the dimension if it is known at compile time.
+        fn Kernel(comptime form: Form, comptime F: usize, comptime fixed_dim: ?usize) type {
+            return struct {
+                const Frames = [F][*]const T;
+
+                // adds coordinate d to the sums against R vectors of centers
+                inline fn addCoordinate(comptime R: usize, coords: [*]const T, x: Frames, d: usize, sums: *[F][R]V) void {
+                    var c: [R]V = undefined;
+                    inline for (0..R) |r| c[r] = Vec.load(coords + r * W);
+                    inline for (0..F) |f| {
+                        const xd = Vec.splat(x[f][d]);
+                        inline for (0..R) |r| switch (form) {
+                            .dot => sums[f][r] = Vec.mulAdd(xd, c[r], sums[f][r]),
+                            .sqdiff => {
+                                const diff = xd - c[r];
+                                sums[f][r] = Vec.mulAdd(diff, diff, sums[f][r]);
+                            },
+                        };
                     }
                 }
-            }
-        }
 
-        // F frames against the R vectors of centers from center g on
-        inline fn group(tbl: *const Table, comptime form: Form, comptime F: usize, comptime R: usize, comptime DIM: usize, fr: [F][*]const T, g: usize, best: *[F]Smallest) void {
-            const padded = tbl.padded;
-            const base = if (form == .dot) tbl.scaled.ptr else tbl.coords.ptr;
-            var acc: [F][R]V = undefined;
-            inline for (0..F) |f| inline for (0..R) |r| {
-                acc[f][r] = if (form == .dot) Vec.load(tbl.norms.ptr + g + r * W) else Vec.zero;
+                // the R vectors of centers from center g on
+                inline fn group(comptime R: usize, tbl: *const Table, x: Frames, g: usize, best: *[F]Smallest) void {
+                    const coords = (if (form == .dot) tbl.scaled else tbl.coords).ptr + g;
+                    var sums: [F][R]V = undefined;
+                    inline for (0..R) |r| {
+                        const start = if (form == .dot) Vec.load(tbl.norms.ptr + g + r * W) else Vec.zero;
+                        inline for (0..F) |f| sums[f][r] = start;
+                    }
+                    if (fixed_dim) |dim| {
+                        inline for (0..dim) |d| addCoordinate(R, coords + d * tbl.padded, x, d, &sums);
+                    } else {
+                        for (0..tbl.dim) |d| addCoordinate(R, coords + d * tbl.padded, x, d, &sums);
+                    }
+                    inline for (0..R) |r| {
+                        const index = Vec.indicesFrom(g + r * W);
+                        inline for (0..F) |f| best[f].add(sums[f][r], index);
+                    }
+                }
+
+                // the hit of each frame among all centers, R vectors of them at a time
+                inline fn hits(comptime R: usize, tbl: *const Table, x: Frames) [F]Hit {
+                    var best: [F]Smallest = @splat(.{});
+                    var g: usize = 0;
+                    while (g + R * W <= tbl.padded) : (g += R * W) group(R, tbl, x, g, &best);
+                    while (g < tbl.padded) : (g += W) group(1, tbl, x, g, &best);
+                    var result: [F]Hit = undefined;
+                    inline for (0..F) |f| result[f] = best[f].hit();
+                    return result;
+                }
             };
-            if (DIM != 0) {
-                inline for (0..DIM) |d| addDim(form, F, R, base + d * padded + g, fr, d, &acc);
-            } else {
-                for (0..tbl.dim) |d| addDim(form, F, R, base + d * padded + g, fr, d, &acc);
-            }
-            inline for (0..R) |r| {
-                const ids = Vec.iota + Vec.splat(@floatFromInt(g + r * W));
-                inline for (0..F) |f| best[f].add(acc[f][r], ids);
-            }
         }
 
-        /// The hit of each of F frames. Squared differences give squared distances; the dot form leaves out the
-        /// squared norm of the frame. DIM is the dimension if it is known at compile time, else 0.
-        pub inline fn block(tbl: *const Table, comptime form: Form, comptime F: usize, comptime R: usize, comptime DIM: usize, fr: [F][*]const T) [F]Hit {
-            var best: [F]Smallest = @splat(.{});
-            var g: usize = 0;
-            while (g + R * W <= tbl.padded) : (g += R * W) group(tbl, form, F, R, DIM, fr, g, &best);
-            while (g < tbl.padded) : (g += W) group(tbl, form, F, 1, DIM, fr, g, &best);
-            var hits: [F]Hit = undefined;
-            inline for (0..F) |f| hits[f] = best[f].hit();
-            return hits;
+        inline fn exactFixed(tbl: *const Table, comptime fixed_dim: ?usize, x: [*]const T) Hit {
+            return Kernel(.sqdiff, 1, fixed_dim).hits(single_vectors, tbl, .{x})[0];
         }
 
         /// The hit of one point in squared distances.
         pub fn exact(tbl: *const Table, x: [*]const T) Hit {
             return switch (tbl.dim) {
-                2 => block(tbl, .sqdiff, 1, 4, 2, .{x})[0],
-                3 => block(tbl, .sqdiff, 1, 4, 3, .{x})[0],
-                else => block(tbl, .sqdiff, 1, 4, 0, .{x})[0],
+                inline 2, 3 => |dim| exactFixed(tbl, dim, x),
+                else => exactFixed(tbl, null, x),
             };
         }
 
-        fn searchList(tbl: *const Table, comptime v: Variant, comptime DIM: usize, X: [*]const T, list: []const u32, assign: [*]i32, second: []T, scratch: []T) void {
+        fn searchFixed(
+            tbl: *const Table,
+            comptime fixed_dim: ?usize,
+            frames: [*]const T,
+            list: []const usize,
+            assignment: [*]i32,
+            second: []T,
+            scratch: []T,
+        ) void {
             // the kernels unroll over frames, vectors and dimensions at compile time
             @setEvalBranchQuota(10_000);
-            const bl = comptime blocking(v);
-            const F = bl.F;
             const dim = tbl.dim;
             var p: usize = 0;
-            while (p < list.len) : (p += F) {
-                var fr: [F][*]const T = undefined;
-                inline for (0..F) |f| fr[f] = X + @as(usize, list[@min(p + f, list.len - 1)]) * dim;
-                var frc = fr;
-                if (bl.form == .dot) {
-                    inline for (0..F) |f| {
-                        for (0..dim) |d| scratch[f * dim + d] = fr[f][d] - tbl.origin[d];
-                        frc[f] = scratch.ptr + f * dim;
-                    }
+            while (p < list.len) : (p += batch) {
+                // the last batch repeats the last frame
+                var x: [batch][*]const T = undefined;
+                var centered: [batch][*]const T = undefined;
+                inline for (0..batch) |f| {
+                    x[f] = frames + list[@min(p + f, list.len - 1)] * dim;
+                    const c = scratch[f * dim ..][0..dim];
+                    for (c, x[f], tbl.origin) |*v, xd, o| v.* = xd - o;
+                    centered[f] = c.ptr;
                 }
-                const hits = block(tbl, bl.form, F, bl.R, DIM, frc);
-                inline for (0..F) |f| {
-                    if (p + f < list.len) {
-                        var j = hits[f].index;
-                        var s = hits[f].second;
-                        if (bl.form == .dot) {
-                            var xx: T = 0;
-                            for (0..dim) |d| xx += frc[f][d] * frc[f][d];
-                            const e = @as(T, @floatFromInt(dim + 8)) * eps * (2 * xx + 4 * tbl.max_norm);
-                            if (!(s - hits[f].first > 4 * e)) {
-                                // too close to call in the dot form, exact search
-                                _ = fallbacks.fetchAdd(1, .monotonic);
-                                const one = block(tbl, .sqdiff, 1, 4, DIM, .{fr[f]})[0];
-                                j = one.index;
-                                s = one.second;
-                            } else {
-                                s = @max(s + xx - e, 0);
-                            }
-                        }
-                        assign[list[p + f]] = @intCast(j);
-                        second[p + f] = s;
+                const hits = Kernel(.dot, batch, fixed_dim).hits(batch_vectors, tbl, centered);
+                inline for (0..batch) |f| if (p + f < list.len) {
+                    var hit = hits[f];
+                    var norm: T = 0;
+                    for (centered[f][0..dim]) |v| norm += v * v;
+                    // bound of the rounding error of a value of the dot form
+                    const err = @as(T, @floatFromInt(dim + 8)) * eps * (2 * norm + 4 * tbl.max_norm);
+                    if (hit.second - hit.first > 4 * err) {
+                        hit.second = @max(hit.second + norm - err, 0);
+                    } else {
+                        // too close to call, or NaN
+                        hit = exactFixed(tbl, fixed_dim, x[f]);
                     }
-                }
+                    assignment[list[p + f]] = @intCast(hit.index);
+                    second[p + f] = hit.second;
+                };
             }
         }
 
-        /// Searches the frames of X that list names. Writes their closest center to assign and, in the order of
-        /// list, a lower bound of the squared distance to their second closest center to second.
-        /// scratch holds 4 * dim numbers.
-        pub fn search(tbl: *const Table, v: Variant, X: [*]const T, list: []const u32, assign: [*]i32, second: []T, scratch: []T) void {
-            switch (v) {
-                inline else => |vv| switch (tbl.dim) {
-                    2 => searchList(tbl, vv, 2, X, list, assign, second, scratch),
-                    3 => searchList(tbl, vv, 3, X, list, assign, second, scratch),
-                    else => searchList(tbl, vv, 0, X, list, assign, second, scratch),
-                },
+        /// Searches the listed frames. Writes their closest centers to assignment and, in the order of the list,
+        /// lower bounds of the squared distances to their second closest centers to second.
+        /// scratch holds batch * dim numbers.
+        pub fn search(
+            tbl: *const Table,
+            frames: [*]const T,
+            list: []const usize,
+            assignment: [*]i32,
+            second: []T,
+            scratch: []T,
+        ) void {
+            switch (tbl.dim) {
+                inline 2, 3 => |dim| searchFixed(tbl, dim, frames, list, assignment, second, scratch),
+                else => searchFixed(tbl, null, frames, list, assignment, second, scratch),
             }
         }
     };

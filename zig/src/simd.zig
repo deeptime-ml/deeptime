@@ -1,24 +1,25 @@
 //! The vector type of the target CPU and the operations the kernels use.
 const std = @import("std");
-const builtin = @import("builtin");
+const cpu = @import("builtin").cpu;
 
-const cpu = builtin.cpu;
-pub const has_fma = cpu.has(.x86, .fma);
-const has_avx512 = cpu.has(.x86, .avx512f);
-// x86_64_v4 carries prefer_256_bit; -mcpu=x86_64_v4-prefer_256_bit selects 512-bit vectors
-pub const bits: comptime_int = if (has_avx512 and !cpu.has(.x86, .prefer_256_bit)) 512 else if (cpu.has(.x86, .avx2)) 256 else 128;
-pub const registers: comptime_int = if (has_avx512) 32 else 16;
+/// a * b + c is one instruction.
+pub const has_fma = cpu.has(.x86, .fma) or cpu.has(.aarch64, .neon);
+/// Vector registers the kernels count on.
+pub const registers = if (cpu.has(.x86, .avx512f)) 32 else 16;
 
-/// Operations on vectors of T as wide as the target allows.
+/// Vectors of T as wide as std suggests for the target, and of the indices that are selected along with them.
 pub fn Vec(comptime T: type) type {
     return struct {
-        pub const len = bits / @bitSizeOf(T);
+        pub const len = std.simd.suggestVectorLength(T) orelse 2;
         pub const V = @Vector(len, T);
         pub const Mask = @Vector(len, bool);
+        /// As wide as T, so that one mask selects values and indices.
+        pub const Index = @Int(.signed, @bitSizeOf(T));
+        pub const IndexV = @Vector(len, Index);
+
         pub const zero: V = @splat(0);
         pub const infinity: V = @splat(std.math.inf(T));
-        /// 0, 1, 2, ...
-        pub const iota: V = std.simd.iota(T, len);
+        pub const no_index: IndexV = @splat(std.math.maxInt(Index));
 
         pub inline fn splat(x: T) V {
             return @splat(x);
@@ -28,19 +29,24 @@ pub fn Vec(comptime T: type) type {
             return p[0..len].*;
         }
 
+        /// first, first + 1, ...
+        pub inline fn indicesFrom(first: usize) IndexV {
+            return std.simd.iota(Index, len) + @as(IndexV, @splat(@intCast(first)));
+        }
+
         /// a * b + c, fused where the target can.
         pub inline fn mulAdd(a: V, b: V, c: V) V {
             return if (has_fma) @mulAdd(V, a, b, c) else c + a * b;
         }
 
-        /// Smallest lane.
-        pub inline fn min(a: V) T {
-            return @reduce(.Min, a);
+        /// Lanes of a where the mask is set, of b elsewhere.
+        pub inline fn select(mask: Mask, a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+            return @select(@typeInfo(@TypeOf(a)).vector.child, mask, a, b);
         }
 
-        /// Lanes of a where the mask is set, of b elsewhere.
-        pub inline fn select(mask: Mask, a: V, b: V) V {
-            return @select(T, mask, a, b);
+        /// Smallest lane.
+        pub inline fn min(a: anytype) @typeInfo(@TypeOf(a)).vector.child {
+            return @reduce(.Min, a);
         }
     };
 }

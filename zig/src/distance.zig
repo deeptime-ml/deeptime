@@ -1,28 +1,21 @@
-//! Euclidean distance of two points, as the cost and the bounds use it.
+//! Euclidean distance of two points, as the bounds and the cost use it.
 
-/// Squared distance: differences and squares in T, summed in f64 (in four partial sums from 8 dimensions on).
-pub fn squared(comptime T: type, x: [*]const T, y: [*]const T, dim: usize) f64 {
-    var d: usize = 0;
+/// Differences and squares in T, summed in f64: from 8 dimensions on in four partial sums, as the C++ code does it
+/// once vectorised.
+pub fn euclidean(comptime T: type, x: []const T, y: []const T) T {
     var sum: f64 = 0;
-    if (dim >= 8) {
-        var acc: @Vector(4, f64) = @splat(0);
-        while (d + 4 <= dim) : (d += 4) {
-            const xv: @Vector(4, T) = x[d..][0..4].*;
-            const yv: @Vector(4, T) = y[d..][0..4].*;
-            const df = xv - yv;
-            const sq = df * df;
-            acc += @as(@Vector(4, f64), @floatCast(sq));
+    var d: usize = 0;
+    if (x.len >= 8) {
+        var parts: @Vector(4, f64) = @splat(0);
+        while (d + 4 <= x.len) : (d += 4) {
+            const diff = @as(@Vector(4, T), x[d..][0..4].*) - @as(@Vector(4, T), y[d..][0..4].*);
+            parts += @as(@Vector(4, f64), @floatCast(diff * diff));
         }
-        sum = @reduce(.Add, acc);
+        sum = @reduce(.Add, parts);
     }
-    while (d < dim) : (d += 1) {
-        const df = x[d] - y[d];
-        const sq = df * df;
-        sum += @as(f64, sq);
+    for (x[d..], y[d..]) |xd, yd| {
+        const diff = xd - yd;
+        sum += diff * diff;
     }
-    return sum;
-}
-
-pub fn distance(comptime T: type, x: [*]const T, y: [*]const T, dim: usize) T {
-    return @sqrt(@as(T, @floatCast(squared(T, x, y, dim))));
+    return @sqrt(@as(T, @floatCast(sum)));
 }

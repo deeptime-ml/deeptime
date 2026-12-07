@@ -1,374 +1,224 @@
-//! One Lloyd step, and the Lloyd loop with Hamerly bounds, for the Euclidean metric.
+//! Lloyd's algorithm for the Euclidean metric: the assignment of frames to their closest centers, and the step
+//! to the means of the assigned frames.
 const std = @import("std");
 const mem = @import("mem.zig");
 const threads = @import("threads.zig");
-const distance = @import("distance.zig");
 const centers = @import("centers.zig");
 const nearest = @import("nearest.zig");
 
-pub const Variant = nearest.Variant;
+pub const Error = error{ OutOfMemory, InvalidArgument };
 
-/// A metric as a C function: kind 0 takes a frame and a center, any other kind a frame and all centers.
-pub const Metric = struct {
-    kind: c_int = 0,
-    func: ?*const anyopaque = null,
-    ctx: ?*anyopaque = null,
-};
+/// What every entry point is given: the frames (n x dim), the centers to start from (k x dim), the threads to use.
+pub fn Input(comptime T: type) type {
+    return extern struct {
+        frames: [*]const T,
+        n: usize,
+        dim: usize,
+        centers: [*]const T,
+        k: usize,
+        threads: c_int,
+    };
+}
+
+/// A metric as a C function: of a frame and a center, or of a frame and all centers at once.
+pub fn Metric(comptime T: type) type {
+    return struct {
+        /// Returns the distance.
+        pub const Pair = *const fn (ctx: ?*anyopaque, frame: [*]const T, center: [*]const T, dim: usize) callconv(.c) T;
+        /// Writes the k distances to out.
+        pub const Batch = *const fn (
+            ctx: ?*anyopaque,
+            frame: [*]const T,
+            centers: [*]const T,
+            k: usize,
+            dim: usize,
+            out: [*]T,
+        ) callconv(.c) void;
+
+        func: union(enum) { pair: Pair, batch: Batch },
+        ctx: ?*anyopaque,
+    };
+}
 
 pub fn Lloyd(comptime T: type) type {
     return struct {
         const Self = @This();
-        const Table = centers.Table(T);
         const Nearest = nearest.Nearest(T);
-        const eps = std.math.floatEps(T);
-        const line = mem.cache_line;
-        const alloc = mem.allocator;
-        // frames that are searched together
-        const tile = 256;
+        /// Frames that are listed and then searched together.
+        pub const tile = 256;
 
-        // what one thread adds up in a pass, and its scratch memory
-        const Acc = struct {
-            sums: []align(line) T align(line),
-            counts: []align(line) u64,
-            list: []align(line) u32,
-            second: []align(line) T,
-            row: []align(line) T,
-            scratch: []align(line) T,
+        /// What one thread adds up in a pass, and its scratch memory.
+        pub const Worker = struct {
+            /// per center: sum and number of its frames
+            sums: []T,
+            counts: []usize,
+            /// sum of the squared distances of the frames to their centers
             cost: T = 0,
-            cost64: f64 = 0,
-            nsearched: u64 = 0,
-        };
+            /// frames to search, what the search finds of their second closest centers, and its scratch memory
+            list: []usize,
+            second: []T,
+            scratch: []T,
+            /// distances of a frame to all centers in a metric
+            row: []T,
 
-        // Hamerly bounds: a frame keeps its center without a search while its upper bound is below its lower bound
-        const Bounds = struct {
-            // distance of each frame to its center
-            upper: []align(line) T = &.{},
-            // lower bound of the distance of each frame to its second closest center
-            lower: []align(line) T = &.{},
-            // half the distance of each center to its closest other center
-            half: []align(line) T = &.{},
-            // how far each center moved in the last update
-            movement: []align(line) T = &.{},
-            // false before the first update and after a non-finite movement: every frame is searched
-            valid: bool = false,
-            // the centers moved since upper and lower were written
-            moved: bool = false,
-            // the center that moved farthest, how far it moved, and how far the next one moved
-            farthest: usize = 0,
-            far: T = 0,
-            second_far: T = 0,
+            pub fn reset(w: *Worker) void {
+                @memset(w.sums, 0);
+                @memset(w.counts, 0);
+                w.cost = 0;
+            }
 
-            // as in BoundedLloyd::updateBounds
-            fn centersMoved(b: *Bounds, k: usize, roundoff: T) void {
-                var far: usize = 0;
-                var fm: T = 0;
-                var sm: T = 0;
-                b.valid = true;
-                for (b.movement[0..k], 0..) |m0, j| {
-                    if (!std.math.isFinite(m0)) b.valid = false;
-                    const m = m0 * (1 + roundoff);
-                    if (m > fm) {
-                        sm = fm;
-                        fm = m;
-                        far = j;
-                    } else if (m > sm) {
-                        sm = m;
-                    }
-                }
-                b.farthest = far;
-                b.far = fm;
-                b.second_far = sm;
-                b.moved = true;
+            pub fn listAll(w: *Worker, r: threads.Range) []const usize {
+                const list = w.list[0 .. r.end - r.begin];
+                for (list, r.begin..) |*entry, i| entry.* = i;
+                return list;
             }
         };
 
-        X: [*]const T,
+        /// n x dim
+        frames: []const T,
         n: usize,
         dim: usize,
         k: usize,
-        nth: usize,
-        assign: [*]i32,
+        /// closest center of each frame
+        assignment: []i32,
+        /// k x dim
         centers: []T,
         new_centers: []T,
-        table: Table,
-        accs: []Acc,
-        roundoff: T,
-        bounded: bool,
-        bounds: Bounds = .{},
-        metric: Metric = .{},
+        table: centers.Table(T),
+        workers: []Worker,
+        metric: ?Metric(T) = null,
 
-        fn init(self: *Self, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, nth: usize, assign: [*]i32, bounded: bool) !void {
-            self.* = .{
-                .X = X,
-                .n = n,
+        pub fn init(arena: std.mem.Allocator, in: Input(T), assignment: [*]i32) Error!Self {
+            const dim = in.dim;
+            const k = in.k;
+            if (dim == 0 or k == 0 or k > std.math.maxInt(i32)) return error.InvalidArgument;
+            const self: Self = .{
+                .frames = in.frames[0 .. in.n * dim],
+                .n = in.n,
                 .dim = dim,
                 .k = k,
-                .nth = nth,
-                .assign = assign,
-                .centers = try alloc.alloc(T, k * dim),
-                .new_centers = try alloc.alloc(T, k * dim),
-                .table = try .init(dim, k, c0),
-                .accs = try alloc.alloc(Acc, nth),
-                .roundoff = @as(T, @floatFromInt(dim + 8)) * eps,
-                .bounded = bounded,
+                .assignment = assignment[0..in.n],
+                .centers = try arena.dupe(T, in.centers[0 .. k * dim]),
+                .new_centers = try arena.alloc(T, k * dim),
+                .table = try .init(arena, in.centers[0 .. k * dim], k, dim),
+                .workers = try arena.alloc(Worker, threads.count(in.threads)),
             };
-            @memcpy(self.centers, c0[0 .. k * dim]);
-            for (self.accs) |*a| {
-                a.* = .{
-                    .sums = try mem.allocLines(T, k * dim),
-                    .counts = try mem.allocLines(u64, k),
-                    .list = try mem.allocLines(u32, tile),
-                    .second = try mem.allocLines(T, tile),
-                    .row = try mem.allocLines(T, self.table.padded),
-                    .scratch = try mem.allocLines(T, 4 * dim),
-                };
+            for (self.workers) |*w| w.* = .{
+                .sums = try mem.allocLines(arena, T, k * dim),
+                .counts = try mem.allocLines(arena, usize, k),
+                .list = try mem.allocLines(arena, usize, tile),
+                .second = try mem.allocLines(arena, T, tile),
+                .scratch = try mem.allocLines(arena, T, Nearest.batch * dim),
+                .row = try mem.allocLines(arena, T, k),
+            };
+            return self;
+        }
+
+        pub fn frame(self: *const Self, i: usize) []const T {
+            return self.frames[i * self.dim ..][0..self.dim];
+        }
+
+        pub fn center(self: *const Self, j: usize) []const T {
+            return self.centers[j * self.dim ..][0..self.dim];
+        }
+
+        pub fn newCenter(self: *const Self, j: usize) []T {
+            return self.new_centers[j * self.dim ..][0..self.dim];
+        }
+
+        /// The center of frame i.
+        pub fn centerOf(self: *const Self, i: usize) usize {
+            return @intCast(self.assignment[i]);
+        }
+
+        /// Assigns the listed frames to their closest centers.
+        pub fn search(self: *Self, w: *Worker, list: []const usize) void {
+            Nearest.search(&self.table, self.frames.ptr, list, self.assignment.ptr, w.second, w.scratch);
+        }
+
+        /// Adds frame i to the sum of its center.
+        pub fn add(self: *const Self, w: *Worker, i: usize) void {
+            const c = self.centerOf(i);
+            w.counts[c] += 1;
+            for (w.sums[c * self.dim ..][0..self.dim], self.frame(i)) |*sum, x| sum.* += x;
+        }
+
+        /// Writes the mean of the frames of center j to the new centers, summed in thread order; a center without
+        /// frames stays.
+        pub fn mean(self: *Self, j: usize) void {
+            var count: usize = 0;
+            for (self.workers) |*w| count += w.counts[j];
+            if (count == 0) return @memcpy(self.newCenter(j), self.center(j));
+            for (self.newCenter(j), 0..) |*coordinate, d| {
+                var sum: T = 0;
+                for (self.workers) |*w| sum += w.sums[j * self.dim + d];
+                coordinate.* = sum / @as(T, @floatFromInt(count));
             }
-            if (bounded) {
-                self.bounds.upper = try mem.allocLines(T, n);
-                self.bounds.lower = try mem.allocLines(T, n);
-                self.bounds.half = try mem.allocLines(T, k);
-                self.bounds.movement = try mem.allocLines(T, k);
-            }
-            self.table.set(self.centers, 0, k);
-            self.table.finish();
         }
 
-        fn deinit(self: *Self) void {
-            for (self.accs) |a| {
-                alloc.free(a.sums);
-                alloc.free(a.counts);
-                alloc.free(a.list);
-                alloc.free(a.second);
-                alloc.free(a.row);
-                alloc.free(a.scratch);
-            }
-            alloc.free(self.accs);
-            alloc.free(self.centers);
-            alloc.free(self.new_centers);
-            self.table.deinit();
-            if (self.bounded) {
-                alloc.free(self.bounds.upper);
-                alloc.free(self.bounds.lower);
-                alloc.free(self.bounds.half);
-                alloc.free(self.bounds.movement);
+        // ---- passes: what worker tid of nth does
+
+        fn assignPass(self: *Self, tid: usize, nth: usize) void {
+            const w = &self.workers[tid];
+            var rest = threads.range(self.n, tid, nth);
+            while (rest.take(tile)) |t| self.search(w, w.listAll(t));
+        }
+
+        fn stepPass(self: *Self, tid: usize, nth: usize) void {
+            const w = &self.workers[tid];
+            w.reset();
+            var rest = threads.range(self.n, tid, nth);
+            while (rest.take(tile)) |t| {
+                self.search(w, w.listAll(t));
+                for (t.begin..t.end) |i| self.add(w, i);
             }
         }
 
-        // ------------------------------------------------------------------ passes: worker tid of nth
-
-        const Pass = struct { e: *Self, v: Variant };
-
-        inline fn frame(self: *const Self, i: usize) [*]const T {
-            return self.X + i * self.dim;
-        }
-
-        inline fn center(self: *const Self, j: usize) [*]const T {
-            return self.centers.ptr + j * self.dim;
-        }
-
-        fn search(self: *const Self, v: Variant, a: *Acc, list: []const u32) void {
-            Nearest.search(&self.table, v, self.X, list, self.assign, a.second, a.scratch);
-        }
-
-        fn addFrame(self: *const Self, a: *Acc, i: usize, c: usize) void {
-            a.counts[c] += 1;
-            const x = self.frame(i);
-            const s = a.sums.ptr + c * self.dim;
-            for (0..self.dim) |d| s[d] += x[d];
-        }
-
-        // full search of every frame, no bounds
-        fn stepPass(p: *const Pass, tid: usize, nth: usize) void {
-            const self = p.e;
-            const a = &self.accs[tid];
-            @memset(a.sums, 0);
-            @memset(a.counts, 0);
-            var cost: f64 = 0;
+        // the step pass with the distances of self.metric
+        fn metricPass(self: *Self, tid: usize, nth: usize) void {
+            const w = &self.workers[tid];
+            const metric = self.metric.?;
+            w.reset();
             const r = threads.range(self.n, tid, nth);
-            var t0 = r[0];
-            while (t0 < r[1]) : (t0 += tile) {
-                const t1 = @min(t0 + tile, r[1]);
-                for (t0..t1, 0..) |i, q| a.list[q] = @intCast(i);
-                self.search(p.v, a, a.list[0 .. t1 - t0]);
-                for (t0..t1) |i| {
-                    const c: usize = @intCast(self.assign[i]);
-                    cost += distance.squared(T, self.frame(i), self.center(c), self.dim);
-                    self.addFrame(a, i, c);
+            for (r.begin..r.end) |i| {
+                const x = self.frame(i).ptr;
+                switch (metric.func) {
+                    .pair => |f| for (w.row, 0..) |*distance, j| {
+                        distance.* = f(metric.ctx, x, self.center(j).ptr, self.dim);
+                    },
+                    .batch => |f| f(metric.ctx, x, self.centers.ptr, self.k, self.dim, w.row.ptr),
                 }
+                self.assignment[i] = @intCast(std.mem.findMin(T, w.row));
+                self.add(w, i);
             }
-            a.cost64 = cost;
         }
 
-        // assignment of the bounded loop: brings the bounds up to date with the last center update, then searches
-        // the frames that the bounds do not settle
-        fn assignPass(p: *const Pass, tid: usize, nth: usize) void {
-            const self = p.e;
-            const a = &self.accs[tid];
-            @memset(a.sums, 0);
-            @memset(a.counts, 0);
-            const dim = self.dim;
-            const b = &self.bounds;
-            const inflated = 1 + 4 * self.roundoff;
-            const deflated = 1 - self.roundoff;
-            const deflated2 = 1 - 2 * eps;
-            const upper = b.upper;
-            const lower = b.lower;
-            var cost: T = 0;
-            var nsearched: u64 = 0;
-            const r = threads.range(self.n, tid, nth);
-            var t0 = r[0];
-            while (t0 < r[1]) : (t0 += tile) {
-                const t1 = @min(t0 + tile, r[1]);
-                var m: usize = 0;
-                for (t0..t1) |i| {
-                    const c: usize = @intCast(self.assign[i]);
-                    if (b.moved) {
-                        upper[i] = distance.distance(T, self.frame(i), self.center(c), dim);
-                        const mv = if (c == b.farthest) b.second_far else b.far;
-                        lower[i] = @max(lower[i] - mv, 0) * deflated2;
-                    }
-                    if (!(b.valid and upper[i] * inflated < @max(b.half[c], lower[i]))) {
-                        a.list[m] = @intCast(i);
-                        m += 1;
-                    }
-                }
-                self.search(p.v, a, a.list[0..m]);
-                for (a.list[0..m], a.second[0..m]) |i, s| {
-                    const c: usize = @intCast(self.assign[i]);
-                    lower[i] = @sqrt(s) * deflated;
-                    upper[i] = distance.distance(T, self.frame(i), self.center(c), dim);
-                }
-                nsearched += m;
-                for (t0..t1) |i| {
-                    cost += upper[i] * upper[i];
-                    self.addFrame(a, i, @intCast(self.assign[i]));
-                }
-            }
-            a.cost = cost;
-            a.nsearched = nsearched;
-        }
-
-        // means of the assigned frames, summed in thread order; centers without frames stay
-        fn mergePass(p: *const Pass, tid: usize, nth: usize) void {
-            const self = p.e;
-            const dim = self.dim;
+        fn meanPass(self: *Self, tid: usize, nth: usize) void {
             const r = threads.range(self.k, tid, nth);
-            for (r[0]..r[1]) |j| {
-                var cnt: u64 = 0;
-                for (self.accs) |*a| cnt += a.counts[j];
-                for (0..dim) |d| {
-                    if (cnt == 0) {
-                        self.new_centers[j * dim + d] = self.centers[j * dim + d];
-                    } else {
-                        var s: T = 0;
-                        for (self.accs) |*a| s += a.sums[j * dim + d];
-                        self.new_centers[j * dim + d] = s / @as(T, @floatFromInt(cnt));
-                    }
-                }
-                if (self.bounded) {
-                    self.bounds.movement[j] = distance.distance(T, self.new_centers.ptr + j * dim, self.center(j), dim);
-                }
-            }
-            if (self.bounded) self.table.set(self.new_centers, r[0], r[1]);
+            for (r.begin..r.end) |j| self.mean(j);
         }
 
-        // half the distance of each center to its closest other center
-        fn halfPass(p: *const Pass, tid: usize, nth: usize) void {
-            const self = p.e;
-            const r = threads.range(self.k, tid, nth);
-            for (r[0]..r[1]) |j| {
-                const hit = Nearest.exact(&self.table, self.center(j));
-                self.bounds.half[j] = @sqrt(hit.second) / 2 * (1 - self.roundoff);
-            }
+        // ---- entry points
+
+        /// Writes the closest center of each frame to out_assignment.
+        pub fn assign(in: Input(T), out_assignment: [*]i32) Error!void {
+            var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+            defer arena.deinit();
+            var self: Self = try .init(arena.allocator(), in, out_assignment);
+            threads.run(self.workers.len, &self, assignPass);
         }
 
-        const PairFn = *const fn (?*anyopaque, [*]const T, [*]const T, usize) callconv(.c) T;
-        const BatchFn = *const fn (?*anyopaque, [*]const T, [*]const T, usize, usize, [*]T) callconv(.c) void;
-
-        // full search of every frame with the distances of self.metric
-        fn metricPass(p: *const Pass, tid: usize, nth: usize) void {
-            const self = p.e;
-            const a = &self.accs[tid];
-            @memset(a.sums, 0);
-            @memset(a.counts, 0);
-            const dim = self.dim;
-            const k = self.k;
-            const row = a.row.ptr;
-            var cost: f64 = 0;
-            const r = threads.range(self.n, tid, nth);
-            for (r[0]..r[1]) |i| {
-                const x = self.frame(i);
-                if (self.metric.kind == 0) {
-                    const f: PairFn = @ptrCast(@alignCast(self.metric.func.?));
-                    for (0..k) |j| row[j] = f(self.metric.ctx, x, self.center(j), dim);
-                } else {
-                    const f: BatchFn = @ptrCast(@alignCast(self.metric.func.?));
-                    f(self.metric.ctx, x, self.centers.ptr, k, dim, row);
-                }
-                var best: usize = 0;
-                var lo = row[0];
-                for (1..k) |j| {
-                    if (row[j] < lo) {
-                        lo = row[j];
-                        best = j;
-                    }
-                }
-                self.assign[i] = @intCast(best);
-                cost += @as(f64, lo) * @as(f64, lo);
-                self.addFrame(a, i, best);
-            }
-            a.cost64 = cost;
-        }
-
-        // ------------------------------------------------------------------ drivers
-
-        /// One step from the centers c0: assignments to out_a, means of the assigned frames to out_c, cost to out_cost.
-        pub fn step(nth: usize, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, out_c: [*]T, out_a: [*]i32, out_cost: *f64, v: Variant, metric: Metric) c_int {
-            var e: Self = undefined;
-            e.init(X, n, dim, c0, k, nth, out_a, false) catch return -1;
-            defer e.deinit();
-            e.metric = metric;
-            const pass: Pass = .{ .e = &e, .v = v };
-            if (metric.func != null) threads.run(nth, &pass, metricPass) else threads.run(nth, &pass, stepPass);
-            threads.run(threads.countFor(nth, k * dim * nth), &pass, mergePass);
-            var cost: f64 = 0;
-            for (e.accs) |*a| cost += a.cost64;
-            out_cost.* = cost;
-            @memcpy(out_c[0 .. k * dim], e.new_centers);
-            return 0;
-        }
-
-        /// iters steps from the centers c0. Per step the cost of its centers goes to inertias; nsearched gets the
-        /// number of frames searched in the first assignment and after each step.
-        pub fn loop(nth: usize, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, iters: usize, out_c: [*]T, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: Variant) c_int {
-            var e: Self = undefined;
-            e.init(X, n, dim, c0, k, nth, out_a, true) catch return -1;
-            defer e.deinit();
-            // the first pass reads the assignment before it writes it
-            @memset(out_a[0..n], 0);
-            const pass: Pass = .{ .e = &e, .v = v };
-            threads.run(nth, &pass, assignPass);
-            nsearched[0] = e.searched();
-            for (0..iters) |it| {
-                threads.run(threads.countFor(nth, k * dim * nth), &pass, mergePass);
-                e.table.finish();
-                e.bounds.centersMoved(k, e.roundoff);
-                std.mem.swap([]T, &e.centers, &e.new_centers);
-                threads.run(threads.countFor(nth, k * k * dim), &pass, halfPass);
-                threads.run(nth, &pass, assignPass);
-                var cost: T = 0;
-                for (e.accs) |*a| cost += a.cost;
-                inertias[it] = cost;
-                nsearched[it + 1] = e.searched();
-            }
-            @memcpy(out_c[0 .. k * dim], e.centers);
-            return 0;
-        }
-
-        fn searched(self: *const Self) u64 {
-            var s: u64 = 0;
-            for (self.accs) |*a| s += a.nsearched;
-            return s;
+        /// One step: the assignment, and the means of the assigned frames to out_centers. With a metric, the
+        /// closest center is the one of the smallest distance in that metric.
+        pub fn step(in: Input(T), out_centers: [*]T, out_assignment: [*]i32, metric: ?Metric(T)) Error!void {
+            var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
+            defer arena.deinit();
+            var self: Self = try .init(arena.allocator(), in, out_assignment);
+            self.metric = metric;
+            const nth = self.workers.len;
+            if (metric == null) threads.run(nth, &self, stepPass) else threads.run(nth, &self, metricPass);
+            threads.run(threads.countFor(nth, self.k * self.dim * nth), &self, meanPass);
+            @memcpy(out_centers, self.new_centers);
         }
     };
 }

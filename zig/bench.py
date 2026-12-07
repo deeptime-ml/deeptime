@@ -1,6 +1,6 @@
 """Times the Zig loop against scikit-learn: 10 Lloyd iterations from the same centers.
 
-usage: OMP_NUM_THREADS=T python bench.py T LIBRARY [LIBRARY ...]
+usage: OMP_NUM_THREADS=T python bench.py T [LIBRARY ...], without libraries the build that suits the CPU
 """
 import os
 import sys
@@ -10,9 +10,7 @@ import warnings
 import numpy as np
 import sklearn.cluster
 
-from zkm import Lib
-
-VARIANT = int(os.environ.get('ZKM_VARIANT', '1'))
+import zkm
 
 
 def blobs(n, dim, k, dtype):
@@ -46,7 +44,7 @@ def best(f, warmup=3, reps=5):
 def main():
     warnings.filterwarnings('ignore')
     threads = int(sys.argv[1])
-    libs = {os.path.basename(p)[len('libkm_'):-len('.so')]: Lib(p) for p in sys.argv[2:]}
+    libs = {os.path.basename(p)[len('libkm_'):-len('.so')]: zkm.Lib(p) for p in sys.argv[2:]} or {'zig': zkm.load()}
     for make, n, dim, k in CASES:
         for dtype in ('float32', 'float64'):
             X, start = make(n, dim, k, dtype)
@@ -55,7 +53,7 @@ def main():
             t_sk = min(best(lambda: fit(X), warmup=1, reps=3)[0] for fit in fits)
             line = f"{threads:2d} threads  {make.__name__} {n}x{dim} k={k} {dtype}: scikit-learn {t_sk * 1e3:7.1f} ms"
             for name, lib in libs.items():
-                t, _ = best(lambda: lib.loop(X, start, threads, 10, VARIANT))
+                t, _ = best(lambda: lib.loop(X, start, threads, 10))
                 line += f" | {name} {t * 1e3:7.1f} ms ({t_sk / t:.2f}x)"
             print(line, flush=True)
 
