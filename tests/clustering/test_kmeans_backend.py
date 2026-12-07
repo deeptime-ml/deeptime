@@ -112,6 +112,17 @@ def test_more_centers_than_frames(backend):
         kmeans_plusplus(np.ones((3, 2)), 4, backend=backend)
 
 
+def test_zig_sums_in_double():
+    # added up in float32, a large frame would swallow the small ones after it
+    start = np.zeros((1, 1), dtype=np.float32)
+    frames = np.array([2 ** 25] + 1000 * [1], dtype=np.float32)[:, None]
+    model = fit('zig', frames, start, max_iter=1, n_jobs=1)
+    assert model.cluster_centers[0, 0] == np.float32(frames.mean(dtype=np.float64))
+    frames = np.array([2 ** 13, -2 ** 13] + 500 * [1, -1], dtype=np.float32)[:, None]
+    model = fit('zig', frames, start, max_iter=1, n_jobs=1)
+    assert model.inertia == np.float32((frames.astype(np.float64) ** 2).sum())
+
+
 def test_mini_batch():
     frames, start = blobs()
     models = []

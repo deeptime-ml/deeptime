@@ -51,13 +51,13 @@ pub fn Lloyd(comptime T: type) type {
         /// Frames that are listed and then searched together.
         pub const tile = 256;
 
-        /// What one thread adds up in a pass, and its scratch memory.
+        /// What one thread adds up in a pass, in double whatever the type of the frames, and its scratch memory.
         pub const Worker = struct {
             /// per center: sum and number of its frames
-            sums: []T,
+            sums: []f64,
             counts: []usize,
             /// sum of the squared distances of the frames to their centers
-            cost: T = 0,
+            cost: f64 = 0,
             /// frames to search, what the search finds of their second closest centers, and its scratch memory
             list: []usize,
             second: []T,
@@ -108,7 +108,7 @@ pub fn Lloyd(comptime T: type) type {
                 .workers = try arena.alloc(Worker, threads.count(in.threads)),
             };
             for (self.workers) |*w| w.* = .{
-                .sums = try mem.allocLines(arena, T, k * dim),
+                .sums = try mem.allocLines(arena, f64, k * dim),
                 .counts = try mem.allocLines(arena, usize, k),
                 .list = try mem.allocLines(arena, usize, tile),
                 .second = try mem.allocLines(arena, T, tile),
@@ -154,9 +154,9 @@ pub fn Lloyd(comptime T: type) type {
             for (self.workers) |*w| count += w.counts[j];
             if (count == 0) return @memcpy(self.newCenter(j), self.center(j));
             for (self.newCenter(j), 0..) |*coordinate, d| {
-                var sum: T = 0;
+                var sum: f64 = 0;
                 for (self.workers) |*w| sum += w.sums[j * self.dim + d];
-                coordinate.* = sum / @as(T, @floatFromInt(count));
+                coordinate.* = @floatCast(sum / @as(f64, @floatFromInt(count)));
             }
         }
 

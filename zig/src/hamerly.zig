@@ -84,9 +84,9 @@ pub fn Loop(comptime T: type) type {
             std.mem.swap([]T, &l.centers, &l.new_centers);
             threads.run(threads.countFor(nth, l.k * l.k * l.dim), self, halfPass);
             threads.run(nth, self, nextAssignPass);
-            var cost: T = 0;
+            var cost: f64 = 0;
             for (l.workers) |*w| cost += w.cost;
-            return cost;
+            return @floatCast(cost);
         }
 
         // what the bounds need to know of the last movement
@@ -123,7 +123,7 @@ pub fn Loop(comptime T: type) type {
             const l = &self.lloyd;
             const w = &l.workers[tid];
             w.reset();
-            var cost: T = 0;
+            var cost: f64 = 0;
             var rest = threads.range(l.n, tid, nth);
             while (rest.take(Lloyd.tile)) |t| {
                 const list = if (first) w.listAll(t) else self.listUnsettled(w, t);

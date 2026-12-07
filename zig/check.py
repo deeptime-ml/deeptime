@@ -118,6 +118,15 @@ def check_init_draws(lib, dtype):
     assert .93 < np.mean(second == 2) < .99
 
 
+def check_double_sums(lib):
+    """Sums and cost are added up in double: in float32 a large frame would swallow the small ones after it."""
+    start = np.zeros((1, 1), dtype=np.float32)
+    frames = np.array([2 ** 25] + 1000 * [1], dtype=np.float32)[:, None]
+    assert lib.step(frames, start, 1)[0][0, 0] == np.float32(frames.mean(dtype=np.float64))
+    frames = np.array([2 ** 13, -2 ** 13] + 500 * [1, -1], dtype=np.float32)[:, None]
+    assert lib.loop(frames, start, 1, 1)[4][0] == np.float32((frames.astype(np.float64) ** 2).sum())
+
+
 def check_no_dimensions(lib, frames, centers, threads):
     """Without coordinates every center is at distance zero, so the first one is the closest."""
     assert not lib.assign(frames, centers, threads).any()
@@ -151,6 +160,7 @@ def main():
     rng = np.random.default_rng(0)
     for dtype in (np.float32, np.float64):
         check_init_draws(lib, dtype)
+    check_double_sums(lib)
     cases = list(itertools.product(('blobs', 'grid'), (np.float32, np.float64), (2, 3, 5, 30), (1, 7, 150), (1, 3)))
     for kind, dtype, dim, k, threads in cases:
         frames, centers = data(kind, 2000, dim, k, dtype, rng)
