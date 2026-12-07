@@ -1,4 +1,5 @@
 import warnings
+from bisect import bisect_right
 from typing import Optional, List
 from collections import deque
 
@@ -183,7 +184,8 @@ class ConcatDataset(Dataset):
         return self._datasets
 
     def _dataset_index(self, ix):
-        from bisect import bisect_right
+        if ix < 0:
+            ix = range(len(self))[ix]
         ds_index = bisect_right(self._cumlen, ix)
         item_index = ix if ds_index == 0 else ix - self._cumlen[ds_index - 1]
         return ds_index, item_index
@@ -301,19 +303,21 @@ class TimeLaggedConcatDataset(ConcatDataset):
 
     def __getitem__(self, ix):
         if isinstance(ix, slice):
+            indices = range(len(self))[ix] or range(0)
+            ascending = indices if indices.step > 0 else indices[::-1]
+            first, start = self._dataset_index(ascending.start)
+            stop, stride = start + ascending.stop - ascending.start, ascending.step
             xs, ys = [], []
-            end_ds, end_ix = self._dataset_index(ix.stop if ix.stop is not None else len(self))
-            start_ds, start = self._dataset_index(ix.start if ix.start is not None else 0)
-            stride = ix.step if ix.step is not None else 1
-            for ds in range(start_ds, end_ds + 1):
-                stop_ix = self._lengths[ds] if ds != end_ds else end_ix
-
-                if stop_ix > start and ds < len(self._lengths):
-                    local_slice = slice(start, stop_ix, stride)
-                    xs.append(self._datasets[ds].data[local_slice])
-                    ys.append(self._datasets[ds].data_lagged[local_slice])
-                    start = self._compute_overlap(stride, self._lengths[ds], start)
-            return np.concatenate(xs), np.concatenate(ys)
+            for ds, length in zip(self._datasets[first:], self._lengths[first:]):
+                local_slice = slice(start, stop, stride)
+                xs.append(ds.data[local_slice])
+                ys.append(ds.data_lagged[local_slice])
+                start = self._compute_overlap(stride, length, start) if start < length else start - length
+                stop -= length
+                if stop <= 0:
+                    break
+            x, y = np.concatenate(xs), np.concatenate(ys)
+            return (x, y) if indices.step > 0 else (x[::-1], y[::-1])
         else:
             return super().__getitem__(ix)
 

@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 from numpy.testing import assert_equal, assert_raises, assert_, assert_array_almost_equal
 
@@ -5,7 +7,8 @@ from deeptime.util.exceptions import TrajectoryTooShortError
 
 pytest.importorskip("torch")
 
-from deeptime.util.data import timeshifted_split, TrajectoryDataset, TimeLaggedDataset, sliding_window
+from deeptime.util.data import timeshifted_split, TrajectoryDataset, TimeLaggedDataset, sliding_window, \
+    TrajectoriesDataset
 import numpy as np
 
 
@@ -189,3 +192,40 @@ def test_timelagged_dataset_multitraj(lagtime, ntraj, stride, start, stop):
         # check this against full output
         assert_equal(x, out_full[0][ix])
         assert_equal(y, out_full[1][ix])
+
+
+@pytest.mark.parametrize("ix, expected", [
+    (slice(None, None, 5), [[0], [5], [200], [205]]),
+    (slice(3, None, 7), [[3], [200], [207]]),
+    (slice(6, 6), np.empty((0, 1))),
+    (slice(None, -1), np.r_[0:6, 100:104, 200:207][:, None]),
+    (-1, [207]),
+], ids=["::5", "3::7", "6:6", ":-1", "-1"])
+def test_trajectories_dataset_getitem(ix, expected):
+    trajs = [np.arange(0, 7.)[:, None], np.arange(100, 105.)[:, None], np.arange(200, 209.)[:, None]]
+    ds = TrajectoriesDataset.from_numpy(1, trajs)
+    x, y = ds[ix]
+    assert_equal((x.shape, x.dtype), (np.shape(expected), np.float64))
+    assert_equal(x, expected)
+    assert_equal(y, np.add(expected, 1))
+
+
+@pytest.mark.parametrize("lagtime", [1, 2], ids=lambda x: f"lag={x}")
+@pytest.mark.parametrize("n_pairs", [n for k in (1, 2, 3) for n in itertools.product([1, 2, 4], repeat=k)],
+                         ids=lambda x: "pairs=" + "-".join(map(str, x)))
+def test_trajectories_dataset_getitem_matches_concatenation(lagtime, n_pairs):
+    trajs = [(100 * i + np.arange(n + lagtime)[:, None] * [1, -1]).astype(np.float32) for i, n in enumerate(n_pairs)]
+    ds = TrajectoriesDataset.from_numpy(lagtime, trajs)
+    X = np.concatenate([traj[:-lagtime] for traj in trajs])
+    Y = np.concatenate([traj[lagtime:] for traj in trajs])
+    n = len(X)
+    bounds = [None, *range(-n - 1, n + 2)]
+    slices = [slice(*s) for s in itertools.product(bounds, bounds, [None, 1, 2, 3, 5, -1, -3])]
+    for ix in [*range(-n - 2, n + 2), *slices]:
+        if isinstance(ix, int) and not -n <= ix < n:
+            with assert_raises(IndexError):
+                ds[ix]
+            continue
+        for actual, expected in zip(ds[ix], (X[ix], Y[ix])):
+            assert_equal((actual.shape, actual.dtype), (expected.shape, expected.dtype), err_msg=f"ix={ix}")
+            assert_equal(actual, expected, err_msg=f"ix={ix}")
