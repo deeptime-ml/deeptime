@@ -158,13 +158,21 @@ pub fn Lloyd(comptime T: type) type {
 
         const Pass = struct { e: *Self, v: Variant };
 
+        inline fn frame(self: *const Self, i: usize) [*]const T {
+            return self.X + i * self.dim;
+        }
+
+        inline fn center(self: *const Self, j: usize) [*]const T {
+            return self.centers.ptr + j * self.dim;
+        }
+
         fn search(self: *const Self, v: Variant, a: *Acc, list: []const u32) void {
             Nearest.search(&self.table, v, self.X, list, self.assign, a.second, a.scratch);
         }
 
         fn addFrame(self: *const Self, a: *Acc, i: usize, c: usize) void {
             a.counts[c] += 1;
-            const x = self.X + i * self.dim;
+            const x = self.frame(i);
             const s = a.sums.ptr + c * self.dim;
             for (0..self.dim) |d| s[d] += x[d];
         }
@@ -184,7 +192,7 @@ pub fn Lloyd(comptime T: type) type {
                 self.search(p.v, a, a.list[0 .. t1 - t0]);
                 for (t0..t1) |i| {
                     const c: usize = @intCast(self.assign[i]);
-                    cost += distance.squared(T, self.X + i * self.dim, self.centers.ptr + c * self.dim, self.dim);
+                    cost += distance.squared(T, self.frame(i), self.center(c), self.dim);
                     self.addFrame(a, i, c);
                 }
             }
@@ -214,9 +222,8 @@ pub fn Lloyd(comptime T: type) type {
                 var m: usize = 0;
                 for (t0..t1) |i| {
                     const c: usize = @intCast(self.assign[i]);
-                    const x = self.X + i * dim;
                     if (b.moved) {
-                        upper[i] = distance.distance(T, x, self.centers.ptr + c * dim, dim);
+                        upper[i] = distance.distance(T, self.frame(i), self.center(c), dim);
                         const mv = if (c == b.farthest) b.second_far else b.far;
                         lower[i] = @max(lower[i] - mv, 0) * deflated2;
                     }
@@ -229,7 +236,7 @@ pub fn Lloyd(comptime T: type) type {
                 for (a.list[0..m], a.second[0..m]) |i, s| {
                     const c: usize = @intCast(self.assign[i]);
                     lower[i] = @sqrt(s) * deflated;
-                    upper[i] = distance.distance(T, self.X + i * dim, self.centers.ptr + c * dim, dim);
+                    upper[i] = distance.distance(T, self.frame(i), self.center(c), dim);
                 }
                 nsearched += m;
                 for (t0..t1) |i| {
@@ -259,7 +266,7 @@ pub fn Lloyd(comptime T: type) type {
                     }
                 }
                 if (self.bounded) {
-                    self.bounds.movement[j] = distance.distance(T, self.new_centers.ptr + j * dim, self.centers.ptr + j * dim, dim);
+                    self.bounds.movement[j] = distance.distance(T, self.new_centers.ptr + j * dim, self.center(j), dim);
                 }
             }
             if (self.bounded) self.table.set(self.new_centers, r[0], r[1]);
@@ -270,7 +277,7 @@ pub fn Lloyd(comptime T: type) type {
             const self = p.e;
             const r = threads.range(self.k, tid, nth);
             for (r[0]..r[1]) |j| {
-                const hit = Nearest.exact(&self.table, self.centers.ptr + j * self.dim);
+                const hit = Nearest.exact(&self.table, self.center(j));
                 self.bounds.half[j] = @sqrt(hit.second) / 2 * (1 - self.roundoff);
             }
         }
@@ -290,10 +297,10 @@ pub fn Lloyd(comptime T: type) type {
             var cost: f64 = 0;
             const r = threads.range(self.n, tid, nth);
             for (r[0]..r[1]) |i| {
-                const x = self.X + i * dim;
+                const x = self.frame(i);
                 if (self.metric.kind == 0) {
                     const f: PairFn = @ptrCast(@alignCast(self.metric.func.?));
-                    for (0..k) |j| row[j] = f(self.metric.ctx, x, self.centers.ptr + j * dim, dim);
+                    for (0..k) |j| row[j] = f(self.metric.ctx, x, self.center(j), dim);
                 } else {
                     const f: BatchFn = @ptrCast(@alignCast(self.metric.func.?));
                     f(self.metric.ctx, x, self.centers.ptr, k, dim, row);
