@@ -1,0 +1,3 @@
+lib/
+.zig-cache/
+__pycache__/
