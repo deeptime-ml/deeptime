@@ -1,6 +1,7 @@
 import unittest
 from unittest import TestCase
 import numpy as np
+import pytest
 
 from deeptime.clustering import MiniBatchKMeans
 
@@ -14,6 +15,15 @@ def cluster_mini_batch_kmeans(X, k=100, max_iter=10000):
         est.fit(X)
     model = est.fetch_model()
     return est, model
+
+
+@pytest.mark.parametrize("init_strategy", ["kmeans++", "uniform"])
+@pytest.mark.parametrize("data, dim", [(np.random.randn(100), 1),
+                                       ([np.random.randn(50, 2), np.random.randn(50, 2)], 2)], ids=["1d", "list"])
+def test_partial_fit_picks_centers_from_any_data_shape(init_strategy, data, dim):
+    est = MiniBatchKMeans(n_clusters=3, init_strategy=init_strategy)
+    est.partial_fit(data)
+    np.testing.assert_equal(est.fetch_model().cluster_centers.shape, (3, dim))
 
 
 class TestMiniBatchKmeans(TestCase):

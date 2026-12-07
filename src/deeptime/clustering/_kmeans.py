@@ -560,6 +560,7 @@ class MiniBatchKMeans(KMeans):
             reference to self
         """
         n_jobs = handle_n_jobs(self.n_jobs if n_jobs is None else n_jobs)
+        data = to_single_nd_array(data)
         if self.initial_centers is None:
             # we have no initial centers set, pick some based on the first partial fit
             self.initial_centers = self._pick_initial_centers(data, self.init_strategy, n_jobs)
@@ -568,7 +569,6 @@ class MiniBatchKMeans(KMeans):
             self._model = KMeansModel(cluster_centers=np.copy(self.initial_centers), metric=self.metric,
                                       backend=self.backend,
                                       tolerance=self.tolerance, inertias=np.array([float('inf')]))
-        data = to_single_nd_array(data)
         impl = implementation(self.metric, self.backend)
         self._model._cluster_centers = impl.kmeans.cluster(data, self._model.cluster_centers, n_jobs)[0]
         cost = impl.kmeans.cost_function(data, self._model.cluster_centers, n_jobs)
