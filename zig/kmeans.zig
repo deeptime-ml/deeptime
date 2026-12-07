@@ -55,6 +55,13 @@ fn threadCount(n_threads: c_int) usize {
     return @intCast(@max(n_threads, 1));
 }
 
+// a pass over fewer numbers than this runs on the caller: waking the threads takes longer
+const small_pass = 1 << 15;
+
+fn threadsFor(nth: usize, work: usize) usize {
+    return if (work < small_pass) 1 else nth;
+}
+
 fn threadRange(n: usize, tid: usize, nw: usize) [2]usize {
     const size = n / nw;
     const rest = n % nw;
@@ -556,7 +563,7 @@ fn Engine(comptime T: type) type {
             e.cb_ctx = cb_ctx;
             const pass: Pass = .{ .e = &e, .v = v };
             if (cb_fn != null) run(nth, &pass, jobStepCallback) else run(nth, &pass, jobStep);
-            run(nth, &pass, jobMerge);
+            run(threadsFor(nth, k * dim * nth), &pass, jobMerge);
             var cost: f64 = 0;
             for (e.accs) |*a| cost += a.cost64;
             out_cost.* = cost;
@@ -575,11 +582,11 @@ fn Engine(comptime T: type) type {
             run(nth, &pass, jobAssign);
             nsearched[0] = e.searchedCount();
             for (0..iters) |it| {
-                run(nth, &pass, jobMerge);
+                run(threadsFor(nth, k * dim * nth), &pass, jobMerge);
                 e.finishTables();
                 e.boundsAfterUpdate();
                 std.mem.swap([]T, &e.centers, &e.newc);
-                run(nth, &pass, jobHalf);
+                run(threadsFor(nth, k * k * dim), &pass, jobHalf);
                 run(nth, &pass, jobAssign);
                 var cost: T = 0;
                 for (e.accs) |*a| cost += a.cost;
