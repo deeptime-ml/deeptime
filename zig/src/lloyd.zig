@@ -9,6 +9,7 @@ const nearest = @import("nearest.zig");
 pub const Error = error{ OutOfMemory, InvalidArgument };
 
 /// What every entry point is given: the frames (n x dim), the centers to start from (k x dim), the threads to use.
+/// The initialization, which finds such centers, reads their number only.
 pub fn Input(comptime T: type) type {
     return extern struct {
         frames: [*]const T,
@@ -19,6 +20,9 @@ pub fn Input(comptime T: type) type {
         threads: c_int,
     };
 }
+
+/// Called between the steps of a run; true ends the run.
+pub const Callback = *const fn (ctx: ?*anyopaque) callconv(.c) bool;
 
 /// A metric as a C function: of a frame and a center, or of a frame and all centers at once.
 pub fn Metric(comptime T: type) type {

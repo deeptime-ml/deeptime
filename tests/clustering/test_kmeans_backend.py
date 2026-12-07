@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
-from deeptime.clustering import ClusterModel, KMeans, KMeansModel, MiniBatchKMeans, metrics
+from deeptime.clustering import ClusterModel, KMeans, KMeansModel, MiniBatchKMeans, kmeans_plusplus, metrics
 from deeptime.clustering._backend import BACKENDS
 
 
@@ -53,6 +53,63 @@ def test_backends_take_the_same_steps():
     # not the same inertias: c++ takes the frames as they were assigned before the centers moved
     assert len(zig.inertias) == len(cpp.inertias) == 10 and (np.diff(zig.inertias) <= 0).all()
     assert_allclose(zig.inertia, zig.score(frames), rtol=1e-10)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_kmeans_plusplus_finds_the_blobs(backend):
+    frames, _ = blobs()
+    for seed in range(5):
+        centers = kmeans_plusplus(frames, 6, seed=seed, backend=backend)
+        assert_array_equal(np.sort(np.rint(centers[:, 0] / 50.)), np.arange(6))
+    model = KMeans(6, fixed_seed=True, backend=backend).fit(frames).fetch_model()
+    assert_array_equal(np.sort(np.rint(model.cluster_centers[:, 0] / 50.)), np.arange(6))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_kmeans_plusplus_draws(backend):
+    # from 0, the frame at 2 is drawn 4 times as often as the one at -1 and is the better one: taken 24 times in 25
+    frames = np.zeros((1000, 1))
+    frames[400], frames[900] = 2, -1
+    picks = [kmeans_plusplus(frames, 2, seed=seed, n_jobs=1, backend=backend) for seed in range(1000)]
+    second = np.array([centers[1, 0] for centers in picks if centers[0, 0] == 0])
+    assert .93 < np.mean(second == 2) < .99
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_kmeans_plusplus_takes_each_point_once(backend):
+    points = np.arange(40.)[:, None] * [1., -2., .5]
+    frames = np.random.default_rng(0).permutation(np.repeat(points, 30, axis=0))
+    for seed in range(5):
+        centers = kmeans_plusplus(frames, 40, seed=seed, backend=backend)
+        assert_array_equal(centers[np.argsort(centers[:, 0])], points)
+
+
+def test_zig_kmeans_plusplus_seed():
+    frames, _ = blobs(n=20000)  # enough for the passes to run on several threads
+    centers = kmeans_plusplus(frames, 30, seed=5, backend='zig')
+    assert_array_equal(centers, kmeans_plusplus(frames, 30, seed=5, n_jobs=3, backend='zig'))
+    assert not np.array_equal(centers[0], kmeans_plusplus(frames, 30, seed=6, backend='zig')[0])
+    assert not np.array_equal(kmeans_plusplus(frames, 30, backend='zig'), kmeans_plusplus(frames, 30, backend='zig'))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_init_callback(backend):
+    frames, _ = blobs()
+    calls = []
+    KMeans(6, backend=backend).fit(frames, callback_init_centers=lambda: calls.append(1))
+    assert len(calls) == 6
+
+    def callback():
+        raise KeyError("from the callback")
+
+    with pytest.raises(KeyError, match="from the callback"):
+        KMeans(6, backend=backend).fit(frames, callback_init_centers=callback)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_more_centers_than_frames(backend):
+    with pytest.raises(ValueError):
+        kmeans_plusplus(np.ones((3, 2)), 4, backend=backend)
 
 
 def test_mini_batch():

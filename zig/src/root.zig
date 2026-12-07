@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const simd = @import("simd.zig");
 const lloyd = @import("lloyd.zig");
 const hamerly = @import("hamerly.zig");
+const kmeanspp = @import("kmeanspp.zig");
 
 fn status(result: lloyd.Error!void) c_int {
     result catch |e| return switch (e) {
@@ -20,6 +21,17 @@ fn Api(comptime T: type) type {
         const Lloyd = lloyd.Lloyd(T);
         const Loop = hamerly.Loop(T);
         const Metric = lloyd.Metric(T);
+        const Init = kmeanspp.Init(T);
+
+        fn initCenters(
+            in: *const Input,
+            seed: u64,
+            callback: ?lloyd.Callback,
+            ctx: ?*anyopaque,
+            out_centers: [*]T,
+        ) callconv(.c) c_int {
+            return status(Init.run(in.*, seed, callback, ctx, out_centers));
+        }
 
         fn assign(in: *const Input, out_assignment: [*]i32) callconv(.c) c_int {
             return status(Lloyd.assign(in.*, out_assignment));
@@ -54,7 +66,7 @@ fn Api(comptime T: type) type {
             in: *const Input,
             max_iter: c_int,
             tolerance: T,
-            callback: ?Loop.Callback,
+            callback: ?lloyd.Callback,
             ctx: ?*anyopaque,
             out_centers: [*]T,
             out_assignment: [*]i32,
@@ -73,6 +85,7 @@ fn Api(comptime T: type) type {
 comptime {
     for (.{ f32, f64 }) |T| {
         const suffix = "_" ++ @typeName(T);
+        @export(&Api(T).initCenters, .{ .name = "km_init_centers" ++ suffix });
         @export(&Api(T).assign, .{ .name = "km_assign" ++ suffix });
         @export(&Api(T).step, .{ .name = "km_step" ++ suffix });
         @export(&Api(T).stepPair, .{ .name = "km_step_pair" ++ suffix });

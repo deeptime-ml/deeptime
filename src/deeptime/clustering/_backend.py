@@ -1,5 +1,6 @@
 """The code that runs a clustering: the bindings registered for its metric, or the Zig library."""
 import functools
+import secrets
 
 import numpy as np
 
@@ -32,11 +33,16 @@ def _library():
     return _zig.load(directories)
 
 
-def _arrays(chunk, centers):
-    """Both in the float type the bindings pick: float32 if both convert to it without loss, else float64."""
-    arrays = np.asarray(chunk), np.asarray(centers)
+def _arrays(*arrays):
+    """Each in the float type the bindings pick: float32 if all convert to it without loss, else float64."""
+    arrays = [np.asarray(a) for a in arrays]
     dtype = np.float32 if all(np.can_cast(a.dtype, np.float32) for a in arrays) else np.float64
     return [a.astype(dtype, order='C', casting='safe', copy=False) for a in arrays]
+
+
+def _init_centers_kmpp(chunk, k, random_seed, n_threads, callback):
+    seed = secrets.randbits(64) if random_seed < 0 else random_seed
+    return _library().init_centers(*_arrays(chunk), k, n_threads, seed, callback)
 
 
 def _assign(chunk, centers, n_threads):
@@ -64,6 +70,7 @@ class _Overlay:
         return getattr(self._base, name)
 
 
-# assignment, step and loop of the Zig library; k-means++, cost, distances and regspace of the bindings
+# k-means++, assignment, step and loop of the Zig library; cost, distances and regspace of the bindings
 _zig_euclidean = _Overlay(_bd.euclidean, assign=_assign,
-                          kmeans=_Overlay(_bd.euclidean.kmeans, cluster=_cluster, cluster_loop=_cluster_loop))
+                          kmeans=_Overlay(_bd.euclidean.kmeans, init_centers_kmpp=_init_centers_kmpp,
+                                          cluster=_cluster, cluster_loop=_cluster_loop))

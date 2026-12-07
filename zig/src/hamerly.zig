@@ -14,8 +14,6 @@ pub fn Loop(comptime T: type) type {
         const Lloyd = lloyd.Lloyd(T);
         const eps = std.math.floatEps(T);
 
-        /// Called after each step that did not meet the tolerance; true ends the loop.
-        pub const Callback = *const fn (ctx: ?*anyopaque) callconv(.c) bool;
         /// converged: the last step met the tolerance, or no step was asked for.
         pub const Result = struct { iterations: usize, converged: bool };
 
@@ -39,12 +37,12 @@ pub fn Loop(comptime T: type) type {
 
         /// Steps from the start centers until the cost changes by at most `tolerance` relative to itself, at most
         /// max_iter times. The cost after each step goes to out_inertias, the last centers to out_centers and their
-        /// assignment to out_assignment.
+        /// assignment to out_assignment. The callback is called after each step that did not meet the tolerance.
         pub fn run(
             in: lloyd.Input(T),
             max_iter: usize,
             tolerance: T,
-            callback: ?Callback,
+            callback: ?lloyd.Callback,
             ctx: ?*anyopaque,
             out_centers: [*]T,
             out_assignment: [*]i32,

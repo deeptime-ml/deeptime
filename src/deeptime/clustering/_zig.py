@@ -10,7 +10,7 @@ import numpy as np
 
 _FLOAT = {np.dtype(np.float32): ('f32', C.c_float), np.dtype(np.float64): ('f64', C.c_double)}
 _ERRORS = {-1: (MemoryError, 'k-means ran out of memory'),
-           -2: (ValueError, 'k-means needs at least one center')}
+           -2: (ValueError, 'k-means needs at least one center, and k-means++ no more centers than frames')}
 _CALLBACK = C.CFUNCTYPE(C.c_bool, C.c_void_p)
 # the name `zig build` gives the library of a CPU level
 _FILE = {'darwin': 'libkm_{}.dylib', 'win32': 'km_{}.dll'}.get(sys.platform, 'libkm_{}.so')
@@ -73,22 +73,37 @@ class Library:
         centers_out, assignment = np.empty_like(centers), np.empty(len(frames), dtype=np.int32)
         inertias = np.empty(max(max_iter, 0), dtype=frames.dtype)
         iterations = C.c_int()
-        raised = []
-        after_step = _after_step(callback, raised)
-        next(after_step)
-        code = self._call('loop', frames, centers, threads, C.c_int(max_iter), _FLOAT[frames.dtype][1](tolerance),
-                          _CALLBACK(after_step.send), None,
-                          centers_out.ctypes, assignment.ctypes, inertias.ctypes, C.byref(iterations))
-        if raised:
-            raise raised[0]
+        code = self._call_back(callback, 'loop', frames, centers, threads,
+                               (C.c_int(max_iter), _FLOAT[frames.dtype][1](tolerance)),
+                               (centers_out.ctypes, assignment.ctypes, inertias.ctypes, C.byref(iterations)))
         return centers_out, assignment, code == 0, iterations.value, inertias[:iterations.value]
 
+    def init_centers(self, frames, k, threads, seed, callback=None):
+        """k of the frames to start from, picked by k-means++ with the random numbers of `seed`.
 
-def _after_step(callback, raised):
-    """A generator whose `send` is the callback of the library: it runs `callback` and returns whether to end the loop.
+        The same seed gives the same centers with any number of threads. The callback is called after each center
+        and treated like that of `loop`.
+        """
+        centers = np.empty((k,) + frames.shape[1:], dtype=frames.dtype)
+        self._call_back(callback, 'init_centers', frames, centers, threads, (C.c_uint64(seed),), (centers.ctypes,))
+        return centers
+
+    def _call_back(self, callback, name, frames, centers, threads, before, after):
+        """_call with the callback of the library and its context between the arguments `before` and `after`."""
+        raised = []
+        calls = _calls(callback, raised)
+        next(calls)
+        result = self._call(name, frames, centers, threads, *before, _CALLBACK(calls.send), None, *after)
+        if raised:
+            raise raised[0]
+        return result
+
+
+def _calls(callback, raised):
+    """A generator whose `send` is the callback of the library: it runs `callback` and returns whether to end the run.
 
     ctypes drops what a callback raises, so errors go to `raised`. A generator and not a function, because Python
-    raises the KeyboardInterrupt of a Ctrl-C during the step where the callback starts to run: here that is inside
+    raises the KeyboardInterrupt of a Ctrl-C during a step where the callback starts to run: here that is inside
     the `try`, in a function it would be before it.
     """
     while True:

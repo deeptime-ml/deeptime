@@ -23,7 +23,7 @@ def to_single_nd_array(data):
 
 
 def kmeans_plusplus(data, n_clusters: int, metric: str = 'euclidean', callback=None, seed: int = -1,
-                    n_jobs: Optional[int] = None):
+                    n_jobs: Optional[int] = None, backend: str = 'c++'):
     r""" Performs kmeans++ initialization. :footcite:`arthur2006k`
 
     Parameters
@@ -41,6 +41,9 @@ def kmeans_plusplus(data, n_clusters: int, metric: str = 'euclidean', callback=N
         The random seed. If non-negative, this fixes the random generator's seed and makes results reproducible.
     n_jobs : int, optional, default=None
         Number of jobs.
+    backend : str, default='c++'
+        The code that runs the initialization, 'c++' or, for the Euclidean metric, 'zig'. They draw different
+        random numbers, so the same seed gives different centers.
 
     Returns
     -------
@@ -52,7 +55,7 @@ def kmeans_plusplus(data, n_clusters: int, metric: str = 'euclidean', callback=N
     .. footbibliography::
     """
     n_jobs = handle_n_jobs(n_jobs)
-    impl = metrics[metric]
+    impl = implementation(metric, backend)
     return impl.kmeans.init_centers_kmpp(data, k=n_clusters, random_seed=seed, n_threads=n_jobs, callback=callback)
 
 
@@ -191,11 +194,12 @@ class KMeans(EstimatorTransformer):
         The interface is checked
         via :meth:`supports_progress_interface <deeptime.util.callbacks.supports_progress_interface>`.
     backend : str, default='c++'
-        The code that runs the k-means iterations and the assignment of data: 'c++', or 'zig' for an
-        implementation of the Euclidean metric with vector instructions and distance bounds. Both move the centers
-        the same way up to rounding, and the initial centers come from the same code with either. They differ in
-        the inertia of an iteration: 'zig' reports that of the new centers with the frames assigned to them, 'c++'
-        with the assignment the centers were computed from, so the tolerance can be met an iteration apart.
+        The code that runs the k-means++ initialization, the k-means iterations and the assignment of data:
+        'c++', or 'zig' for an implementation of the Euclidean metric with vector instructions and distance bounds.
+        Both move the centers the same way up to rounding. They differ in two things. k-means++ draws other random
+        numbers, so the same seed gives other initial centers; with 'zig' these do not depend on `n_jobs`. And the
+        inertia of an iteration is, with 'zig', that of the new centers with the frames assigned to them and, with
+        'c++', with the assignment the centers were computed from, so the tolerance can be met an iteration apart.
 
     References
     ----------
@@ -424,8 +428,8 @@ class KMeans(EstimatorTransformer):
         if strategy == 'uniform':
             return data[self.random_state.randint(0, len(data), size=self.n_clusters)]
         elif self.init_strategy == 'kmeans++':
-            return kmeans_plusplus(data, self.n_clusters, self.metric,
-                                   callback=callback, seed=self.fixed_seed, n_jobs=n_jobs)
+            return kmeans_plusplus(data, self.n_clusters, self.metric, callback=callback, seed=self.fixed_seed,
+                                   n_jobs=n_jobs, backend=self.backend)
 
     def fit(self, data, initial_centers=None, callback_init_centers=None, callback_loop=None, n_jobs=None):
         """ Perform the clustering.

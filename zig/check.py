@@ -93,6 +93,31 @@ def check_raising_callback(lib, frames, centers, threads):
         raise AssertionError('the error of the callback is lost')
 
 
+def check_init_centers(lib, frames, k, threads):
+    """k-means++ picks frames: the same for a seed with any number of threads, and none twice while others are left."""
+    centers = lib.init_centers(frames, k, threads, 7)
+    assert (centers[:, None, :] == frames[None, :, :]).all(-1).any(1).all()
+    assert np.array_equal(centers, lib.init_centers(frames, k, 4 - threads, 7))
+    assert len(np.unique(centers, axis=0)) == min(k, len(np.unique(frames, axis=0)))
+    calls = []
+    lib.init_centers(frames, k, threads, 7, lambda: calls.append(1))
+    assert len(calls) == k
+    try:
+        lib.init_centers(frames[:k - 1], k, threads, 7)
+    except ValueError:
+        return
+    raise AssertionError('more centers than frames must be refused')
+
+
+def check_init_draws(lib, dtype):
+    """From 0, the frame at 2 is drawn 4 times as often as the one at -1 and is the better one: taken 24 times in 25."""
+    frames = np.zeros((1000, 1), dtype=dtype)
+    frames[400], frames[900] = 2, -1
+    picks = [lib.init_centers(frames, 2, 1, seed) for seed in range(1000)]
+    second = np.array([centers[1, 0] for centers in picks if centers[0, 0] == 0])
+    assert .93 < np.mean(second == 2) < .99
+
+
 def check_no_dimensions(lib, frames, centers, threads):
     """Without coordinates every center is at distance zero, so the first one is the closest."""
     assert not lib.assign(frames, centers, threads).any()
@@ -124,9 +149,12 @@ def metrics(dtype):
 def main():
     lib = _zig.Library(sys.argv[1]) if len(sys.argv) > 1 else _zig.load([os.path.join(HERE, 'zig-out', 'lib')])
     rng = np.random.default_rng(0)
+    for dtype in (np.float32, np.float64):
+        check_init_draws(lib, dtype)
     cases = list(itertools.product(('blobs', 'grid'), (np.float32, np.float64), (2, 3, 5, 30), (1, 7, 150), (1, 3)))
     for kind, dtype, dim, k, threads in cases:
         frames, centers = data(kind, 2000, dim, k, dtype, rng)
+        check_init_centers(lib, frames, k, threads)
         assignment = lib.assign(frames, centers, threads)
         new_centers, step_assignment = lib.step(frames, centers, threads)
         assert np.array_equal(assignment, step_assignment)

@@ -71,8 +71,8 @@ pub fn Nearest(comptime T: type) type {
                     }
                 }
 
-                // the R vectors of centers from center g on
-                inline fn group(comptime R: usize, tbl: *const Table, x: Frames, g: usize, best: *[F]Smallest) void {
+                // the sums against the R vectors of centers from center g on
+                inline fn sumsFrom(comptime R: usize, tbl: *const Table, x: Frames, g: usize) [F][R]V {
                     const coords = (if (form == .dot) tbl.scaled else tbl.coords).ptr + g;
                     var sums: [F][R]V = undefined;
                     inline for (0..R) |r| {
@@ -84,6 +84,12 @@ pub fn Nearest(comptime T: type) type {
                     } else {
                         for (0..tbl.dim) |d| addCoordinate(R, coords + d * tbl.padded, x, d, &sums);
                     }
+                    return sums;
+                }
+
+                // the smallest of the R vectors of centers from center g on
+                inline fn group(comptime R: usize, tbl: *const Table, x: Frames, g: usize, best: *[F]Smallest) void {
+                    const sums = sumsFrom(R, tbl, x, g);
                     inline for (0..R) |r| {
                         const index = Vec.indicesFrom(g + r * W);
                         inline for (0..F) |f| best[f].add(sums[f][r], index);
@@ -101,6 +107,19 @@ pub fn Nearest(comptime T: type) type {
                     return result;
                 }
             };
+        }
+
+        /// The squared distances of `batch` frames to the centers g to g + Vec.len, one center per lane.
+        pub inline fn squaredDistances(
+            tbl: *const Table,
+            comptime fixed_dim: ?usize,
+            x: [batch][*]const T,
+            g: usize,
+        ) [batch]V {
+            const sums = Kernel(.sqdiff, batch, fixed_dim).sumsFrom(1, tbl, x, g);
+            var distances: [batch]V = undefined;
+            inline for (0..batch) |f| distances[f] = sums[f][0];
+            return distances;
         }
 
         inline fn exactFixed(tbl: *const Table, comptime fixed_dim: ?usize, x: [*]const T) Hit {
