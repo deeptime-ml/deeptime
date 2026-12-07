@@ -92,6 +92,7 @@ requires = [
     "pybind11>=3.1.0",
     "numpy",
     "setuptools-scm>=8",
+    "ziglang~=0.17.1",
 ]
 build-backend = "scikit_build_core.build"
 
