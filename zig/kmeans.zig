@@ -1,7 +1,7 @@
 // Prototype: Euclidean k-means step and Hamerly-bounded Lloyd loop with a C ABI, for ctypes.
 const std = @import("std");
 const builtin = @import("builtin");
-const linux = std.os.linux;
+const Io = std.Io;
 
 const line = 64;
 const cpu = builtin.cpu;
@@ -11,106 +11,48 @@ const has_avx512 = cpu.has(.x86, .avx512f);
 const vec_bits: comptime_int = if (has_avx512 and !cpu.has(.x86, .prefer_256_bit)) 512 else if (cpu.has(.x86, .avx2)) 256 else 128;
 const n_vregs: comptime_int = if (has_avx512) 32 else 16;
 const alloc = std.heap.c_allocator;
-const spin_limit: u32 = 1 << 15;
 
 fn lanes(comptime T: type) comptime_int {
     return vec_bits / @bitSizeOf(T);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// persistent thread pool: the caller is worker 0, workers 1..n-1 wait on a generation counter
+// threads: tasks of std.Io.Threaded, the caller is worker 0
+
+// not Threaded.init: that replaces the SIGIO and SIGPIPE handlers of the process
+var threaded: Io.Threaded = blk: {
+    var t: Io.Threaded = .init_single_threaded;
+    t.allocator = alloc;
+    t.async_limit = .unlimited;
+    break :blk t;
+};
 
 const JobFn = *const fn (*anyopaque, usize, usize) void;
 
-const Pool = struct {
-    gen: std.atomic.Value(u32) align(line) = .init(0),
-    sleepers: std.atomic.Value(u32) align(line) = .init(0),
-    pending: std.atomic.Value(u32) align(line) = .init(0),
-    master_sleeps: std.atomic.Value(u32) align(line) = .init(0),
-    func: JobFn align(line) = undefined,
-    ctx: *anyopaque = undefined,
-    stop: bool = false,
-    n: usize,
-    threads: []std.Thread = &.{},
-};
-
-const futex_wait: linux.FUTEX_OP = .{ .cmd = .WAIT, .private = true };
-const futex_wake: linux.FUTEX_OP = .{ .cmd = .WAKE, .private = true };
-
-fn worker(pool: *Pool, tid: usize) void {
-    var seen: u32 = 0;
-    while (true) {
-        var spins: u32 = 0;
-        while (pool.gen.load(.acquire) == seen) {
-            if (spins < spin_limit) {
-                std.atomic.spinLoopHint();
-                spins += 1;
-            } else {
-                _ = pool.sleepers.fetchAdd(1, .seq_cst);
-                _ = linux.futex_4arg(&pool.gen.raw, futex_wait, seen, null);
-                _ = pool.sleepers.fetchSub(1, .seq_cst);
-            }
-        }
-        seen = pool.gen.load(.acquire);
-        if (pool.stop) return;
-        pool.func(pool.ctx, tid, pool.n);
-        if (pool.pending.fetchSub(1, .seq_cst) == 1 and pool.master_sleeps.load(.seq_cst) != 0) {
-            _ = linux.futex_3arg(&pool.pending.raw, futex_wake, 1);
-        }
-    }
+fn task(func: JobFn, ctx: *anyopaque, tid: usize, n: usize) void {
+    func(ctx, tid, n);
 }
 
-fn runRaw(pool: *Pool, ctx: *anyopaque, func: JobFn) void {
-    if (pool.n == 1) return func(ctx, 0, 1);
-    pool.func = func;
-    pool.ctx = ctx;
-    pool.pending.store(@intCast(pool.n - 1), .monotonic);
-    _ = pool.gen.fetchAdd(1, .seq_cst);
-    if (pool.sleepers.load(.seq_cst) != 0) _ = linux.futex_3arg(&pool.gen.raw, futex_wake, std.math.maxInt(i32));
-    func(ctx, 0, pool.n);
-    var spins: u32 = 0;
-    while (true) {
-        if (pool.pending.load(.acquire) == 0) break;
-        if (spins < spin_limit) {
-            std.atomic.spinLoopHint();
-            spins += 1;
-        } else {
-            pool.master_sleeps.store(1, .seq_cst);
-            const p = pool.pending.load(.seq_cst);
-            if (p != 0) _ = linux.futex_4arg(&pool.pending.raw, futex_wait, p, null);
-            pool.master_sleeps.store(0, .seq_cst);
-        }
-    }
+fn runRaw(n: usize, ctx: *anyopaque, func: JobFn) void {
+    if (n == 1) return func(ctx, 0, 1);
+    const io = threaded.io();
+    var group: Io.Group = .init;
+    for (1..n) |tid| group.async(io, task, .{ func, ctx, tid, n });
+    func(ctx, 0, n);
+    group.await(io) catch {};
 }
 
-fn run(pool: *Pool, ctx: anytype, comptime f: fn (@TypeOf(ctx), usize, usize) void) void {
+fn run(n: usize, ctx: anytype, comptime f: fn (@TypeOf(ctx), usize, usize) void) void {
     const Wrap = struct {
-        fn call(p: *anyopaque, tid: usize, n: usize) void {
-            f(@ptrCast(@alignCast(p)), tid, n);
+        fn call(p: *anyopaque, tid: usize, nw: usize) void {
+            f(@ptrCast(@alignCast(p)), tid, nw);
         }
     };
-    runRaw(pool, @ptrCast(@constCast(ctx)), Wrap.call);
+    runRaw(n, @ptrCast(@constCast(ctx)), Wrap.call);
 }
 
-export fn km_pool_new(n_threads: c_int) ?*anyopaque {
-    const n: usize = @intCast(@max(n_threads, 1));
-    const pool = alloc.create(Pool) catch return null;
-    pool.* = .{ .n = n };
-    pool.threads = alloc.alloc(std.Thread, n - 1) catch return null;
-    for (pool.threads, 1..) |*t, tid| {
-        t.* = std.Thread.spawn(.{ .stack_size = 1 << 20 }, worker, .{ pool, tid }) catch return null;
-    }
-    return pool;
-}
-
-export fn km_pool_free(p: ?*anyopaque) void {
-    const pool: *Pool = @ptrCast(@alignCast(p orelse return));
-    pool.stop = true;
-    _ = pool.gen.fetchAdd(1, .seq_cst);
-    _ = linux.futex_3arg(&pool.gen.raw, futex_wake, std.math.maxInt(i32));
-    for (pool.threads) |t| t.join();
-    alloc.free(pool.threads);
-    alloc.destroy(pool);
+fn threadCount(n_threads: c_int) usize {
+    return @intCast(@max(n_threads, 1));
 }
 
 fn threadRange(n: usize, tid: usize, nw: usize) [2]usize {
@@ -605,16 +547,16 @@ fn Engine(comptime T: type) type {
 
         // ------------------------------------------------------------------ drivers
 
-        fn step(pool: *Pool, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, out_c: [*]T, out_a: [*]i32, out_cost: *f64, v: Variant, cb_kind: c_int, cb_fn: ?*const anyopaque, cb_ctx: ?*anyopaque) c_int {
+        fn step(nth: usize, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, out_c: [*]T, out_a: [*]i32, out_cost: *f64, v: Variant, cb_kind: c_int, cb_fn: ?*const anyopaque, cb_ctx: ?*anyopaque) c_int {
             var e: Self = undefined;
-            e.init(X, n, dim, c0, k, pool.n, out_a, false) catch return -1;
+            e.init(X, n, dim, c0, k, nth, out_a, false) catch return -1;
             defer e.deinit();
             e.cb_kind = cb_kind;
             e.cb_fn = cb_fn;
             e.cb_ctx = cb_ctx;
             const pass: Pass = .{ .e = &e, .v = v };
-            if (cb_fn != null) run(pool, &pass, jobStepCallback) else run(pool, &pass, jobStep);
-            run(pool, &pass, jobMerge);
+            if (cb_fn != null) run(nth, &pass, jobStepCallback) else run(nth, &pass, jobStep);
+            run(nth, &pass, jobMerge);
             var cost: f64 = 0;
             for (e.accs) |*a| cost += a.cost64;
             out_cost.* = cost;
@@ -622,23 +564,23 @@ fn Engine(comptime T: type) type {
             return 0;
         }
 
-        fn loop(pool: *Pool, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, iters: usize, out_c: [*]T, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: Variant) c_int {
+        fn loop(nth: usize, X: [*]const T, n: usize, dim: usize, c0: [*]const T, k: usize, iters: usize, out_c: [*]T, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: Variant) c_int {
             var e: Self = undefined;
-            e.init(X, n, dim, c0, k, pool.n, out_a, true) catch return -1;
+            e.init(X, n, dim, c0, k, nth, out_a, true) catch return -1;
             defer e.deinit();
             e.with_movement = true;
             // the first pass reads the assignment before it writes it
             @memset(out_a[0..n], 0);
             const pass: Pass = .{ .e = &e, .v = v };
-            run(pool, &pass, jobAssign);
+            run(nth, &pass, jobAssign);
             nsearched[0] = e.searchedCount();
             for (0..iters) |it| {
-                run(pool, &pass, jobMerge);
+                run(nth, &pass, jobMerge);
                 e.finishTables();
                 e.boundsAfterUpdate();
                 std.mem.swap([]T, &e.centers, &e.newc);
-                run(pool, &pass, jobHalf);
-                run(pool, &pass, jobAssign);
+                run(nth, &pass, jobHalf);
+                run(nth, &pass, jobAssign);
                 var cost: T = 0;
                 for (e.accs) |*a| cost += a.cost;
                 inertias[it] = cost;
@@ -679,32 +621,28 @@ fn Engine(comptime T: type) type {
     };
 }
 
-fn poolOf(p: ?*anyopaque) *Pool {
-    return @ptrCast(@alignCast(p.?));
+export fn km_step_f32(n_threads: c_int, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, out_c: [*]f32, out_a: [*]i32, out_cost: *f64, v: c_int) c_int {
+    return Engine(f32).step(threadCount(n_threads), X, n, dim, c, k, out_c, out_a, out_cost, @enumFromInt(v), 0, null, null);
 }
 
-export fn km_step_f32(p: ?*anyopaque, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, out_c: [*]f32, out_a: [*]i32, out_cost: *f64, v: c_int) c_int {
-    return Engine(f32).step(poolOf(p), X, n, dim, c, k, out_c, out_a, out_cost, @enumFromInt(v), 0, null, null);
+export fn km_step_f64(n_threads: c_int, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, out_c: [*]f64, out_a: [*]i32, out_cost: *f64, v: c_int) c_int {
+    return Engine(f64).step(threadCount(n_threads), X, n, dim, c, k, out_c, out_a, out_cost, @enumFromInt(v), 0, null, null);
 }
 
-export fn km_step_f64(p: ?*anyopaque, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, out_c: [*]f64, out_a: [*]i32, out_cost: *f64, v: c_int) c_int {
-    return Engine(f64).step(poolOf(p), X, n, dim, c, k, out_c, out_a, out_cost, @enumFromInt(v), 0, null, null);
+export fn km_step_cb_f32(n_threads: c_int, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, out_c: [*]f32, out_a: [*]i32, out_cost: *f64, kind: c_int, f: ?*const anyopaque, ctx: ?*anyopaque) c_int {
+    return Engine(f32).step(threadCount(n_threads), X, n, dim, c, k, out_c, out_a, out_cost, .a, kind, f, ctx);
 }
 
-export fn km_step_cb_f32(p: ?*anyopaque, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, out_c: [*]f32, out_a: [*]i32, out_cost: *f64, kind: c_int, f: ?*const anyopaque, ctx: ?*anyopaque) c_int {
-    return Engine(f32).step(poolOf(p), X, n, dim, c, k, out_c, out_a, out_cost, .a, kind, f, ctx);
+export fn km_step_cb_f64(n_threads: c_int, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, out_c: [*]f64, out_a: [*]i32, out_cost: *f64, kind: c_int, f: ?*const anyopaque, ctx: ?*anyopaque) c_int {
+    return Engine(f64).step(threadCount(n_threads), X, n, dim, c, k, out_c, out_a, out_cost, .a, kind, f, ctx);
 }
 
-export fn km_step_cb_f64(p: ?*anyopaque, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, out_c: [*]f64, out_a: [*]i32, out_cost: *f64, kind: c_int, f: ?*const anyopaque, ctx: ?*anyopaque) c_int {
-    return Engine(f64).step(poolOf(p), X, n, dim, c, k, out_c, out_a, out_cost, .a, kind, f, ctx);
+export fn km_loop_f32(n_threads: c_int, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, iters: c_int, out_c: [*]f32, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: c_int) c_int {
+    return Engine(f32).loop(threadCount(n_threads), X, n, dim, c, k, @intCast(iters), out_c, out_a, inertias, nsearched, @enumFromInt(v));
 }
 
-export fn km_loop_f32(p: ?*anyopaque, X: [*]const f32, n: usize, dim: usize, c: [*]const f32, k: usize, iters: c_int, out_c: [*]f32, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: c_int) c_int {
-    return Engine(f32).loop(poolOf(p), X, n, dim, c, k, @intCast(iters), out_c, out_a, inertias, nsearched, @enumFromInt(v));
-}
-
-export fn km_loop_f64(p: ?*anyopaque, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, iters: c_int, out_c: [*]f64, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: c_int) c_int {
-    return Engine(f64).loop(poolOf(p), X, n, dim, c, k, @intCast(iters), out_c, out_a, inertias, nsearched, @enumFromInt(v));
+export fn km_loop_f64(n_threads: c_int, X: [*]const f64, n: usize, dim: usize, c: [*]const f64, k: usize, iters: c_int, out_c: [*]f64, out_a: [*]i32, inertias: [*]f64, nsearched: [*]u64, v: c_int) c_int {
+    return Engine(f64).loop(threadCount(n_threads), X, n, dim, c, k, @intCast(iters), out_c, out_a, inertias, nsearched, @enumFromInt(v));
 }
 
 var fallbacks: std.atomic.Value(u64) = .init(0);
