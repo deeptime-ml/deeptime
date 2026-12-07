@@ -48,3 +48,15 @@ def test_cktest_double_well(hidden, bayesian, lagtimes):
 
     assert_allclose(cktest.estimates, estref[ix], rtol=.1, atol=10.)
     assert_allclose(cktest.predictions, predref[ix], rtol=.1, atol=10.)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_cktest_err_est_sample_counts(hidden):
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [estimate_markov_model(lag, dtraj, hidden=hidden, bayesian=True) for lag in [1, 10]]
+    if hidden:
+        cktest = models[0].ck_test(models=models, err_est=True)
+    else:
+        cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=True)
+    n_samples = [len(m.samples) for m in models]
+    assert_equal([len(s) for s in cktest.estimates_samples], [1] + n_samples)

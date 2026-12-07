@@ -271,8 +271,6 @@ def ck_test(models, observable: Observable, test_model=None, include_lag0=True, 
                 obs = []
                 for sample in model.samples:
                     obs.append(observable(sample, mlag=1))
-                else:
-                    obs.append(observable(model, mlag=0))
                 estimates_samples.append(obs)
             else:
                 estimates_samples.append([observable(model, mlag=0)])
