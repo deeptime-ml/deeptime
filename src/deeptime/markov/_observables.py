@@ -55,7 +55,9 @@ class MembershipsObservable(Observable):
         model = MembershipsObservable._to_markov_model(model)
         # otherwise compute or predict them by model.propagate
         integer_lag = isinstance(mlag, numbers.Integral)
-        if self.ignore_imaginary_parts or (model.is_real and integer_lag and np.all(np.isreal(self.P0))):
+        # sparse models propagate by matrix products, not by their eigendecomposition
+        real_powers = integer_lag and (model.sparse or model.is_real)
+        if self.ignore_imaginary_parts or (real_powers and np.all(np.isreal(self.P0))):
             dtype = float
         else:
             dtype = complex

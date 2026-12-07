@@ -48,3 +48,48 @@ def test_cktest_double_well(hidden, bayesian, lagtimes):
 
     assert_allclose(cktest.estimates, estref[ix], rtol=.1, atol=10.)
     assert_allclose(cktest.predictions, predref[ix], rtol=.1, atol=10.)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_cktest_err_est_sample_counts(hidden):
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [estimate_markov_model(lag, dtraj, hidden=hidden, bayesian=True) for lag in [1, 10]]
+    if hidden:
+        cktest = models[0].ck_test(models=models, err_est=True)
+    else:
+        cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=True)
+    n_samples = [len(m.samples) for m in models]
+    assert_equal([len(s) for s in cktest.estimates_samples], [1] + n_samples)
+
+
+@pytest.mark.parametrize("bayesian", [False, True])
+def test_cktest_integer_lag_multiples(bayesian):
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [estimate_markov_model(lag, dtraj, hidden=False, bayesian=bayesian) for lag in np.arange(1, 4)]
+    cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=bayesian)
+    assert np.isrealobj(cktest.predictions)
+    assert all(np.isrealobj(s) for s in cktest.predictions_samples)
+
+
+@pytest.mark.parametrize("bayesian", [False, True])
+@pytest.mark.parametrize("dtraj", ["dtraj_n6good", "dtraj"])
+def test_cktest_sparse(dtraj, bayesian):
+    dtraj = getattr(dt.data.double_well_discrete(), dtraj)
+    cktests = []
+    for sparse in [False, True]:
+        estimator = dt.markov.msm.BayesianMSM(n_samples=5, sparse=sparse) if bayesian \
+            else dt.markov.msm.MaximumLikelihoodMSM(sparse=sparse)
+        models = [estimator.fit_fetch(dt.markov.TransitionCountEstimator(lag, 'effective', sparse=sparse).fit_fetch(dtraj))
+                  for lag in [1, 2, 3]]
+        cktests.append(models[0].ck_test(models, n_metastable_sets=2, err_est=bayesian))
+    assert np.isrealobj(cktests[1].predictions)
+    assert_allclose(cktests[1].predictions, cktests[0].predictions, atol=1e-6)
+    assert_allclose(cktests[1].estimates, cktests[0].estimates, atol=1e-6)
+
+
+def test_cktest_sparse_fractional_lag_multiple():
+    dtraj = dt.data.double_well_discrete().dtraj_n6good
+    models = [dt.markov.msm.MaximumLikelihoodMSM(sparse=True).fit_fetch(
+        dt.markov.TransitionCountEstimator(lag, 'effective', sparse=True).fit_fetch(dtraj)) for lag in [2, 3]]
+    with pytest.raises(ValueError, match="sparse transition matrix"):
+        models[0].ck_test(models, n_metastable_sets=2)
