@@ -14,8 +14,8 @@ pub fn Loop(comptime T: type) type {
         const Lloyd = lloyd.Lloyd(T);
         const eps = std.math.floatEps(T);
 
-        /// Called after each step that did not meet the tolerance.
-        pub const Callback = *const fn (ctx: ?*anyopaque) callconv(.c) void;
+        /// Called after each step that did not meet the tolerance; true ends the loop.
+        pub const Callback = *const fn (ctx: ?*anyopaque) callconv(.c) bool;
         /// converged: the last step met the tolerance, or no step was asked for.
         pub const Result = struct { iterations: usize, converged: bool };
 
@@ -64,12 +64,13 @@ pub fn Loop(comptime T: type) type {
             threads.run(self.lloyd.workers.len, &self, firstAssignPass);
             var result: Result = .{ .iterations = 0, .converged = max_iter == 0 };
             var previous: T = 0;
-            while (result.iterations < max_iter and !result.converged) : (result.iterations += 1) {
+            var stop = false;
+            while (result.iterations < max_iter and !result.converged and !stop) : (result.iterations += 1) {
                 const cost = self.step();
                 out_inertias[result.iterations] = cost;
                 const change = if (cost != 0) @abs(cost - previous) / cost else 0;
                 previous = cost;
-                if (change <= tolerance) result.converged = true else if (callback) |f| f(ctx);
+                if (change <= tolerance) result.converged = true else if (callback) |f| stop = f(ctx);
             }
             @memcpy(out_centers, self.lloyd.centers);
             return result;

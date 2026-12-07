@@ -8,6 +8,7 @@ import numpy as np
 from ..base import EstimatorTransformer
 from ._cluster_model import ClusterModel
 from . import metrics
+from ._backend import check_backend, implementation
 from ..util.callbacks import ProgressCallback
 
 from ..util.parallel import handle_n_jobs
@@ -74,6 +75,8 @@ class KMeansModel(ClusterModel):
         can be constructed purely from cluster centers and metric.
     converged : bool, optional, default=False
         Whether the convergence criterium was met.
+    backend : str, default='c++'
+        The code that assigns frames to cluster centers, see :class:`KMeans`.
 
     See Also
     --------
@@ -83,8 +86,8 @@ class KMeansModel(ClusterModel):
     """
 
     def __init__(self, cluster_centers, metric: str, tolerance: Optional[float] = None,
-                 inertias: Optional[np.ndarray] = None, converged: bool = False):
-        super().__init__(cluster_centers, metric, converged=converged)
+                 inertias: Optional[np.ndarray] = None, converged: bool = False, backend: str = 'c++'):
+        super().__init__(cluster_centers, metric, converged=converged, backend=backend)
         self._inertias = inertias
         self._tolerance = tolerance
 
@@ -141,7 +144,7 @@ class KMeansModel(ClusterModel):
             the inertia
         """
         n_jobs = handle_n_jobs(n_jobs)
-        impl = metrics[self.metric]
+        impl = implementation(self.metric, self.backend)
         return impl.kmeans.cost_function(data, self.cluster_centers, n_jobs)
 
 
@@ -187,6 +190,12 @@ class KMeans(EstimatorTransformer):
         Progress bar object that `KMeans` will call to indicate progress to the user. Tested for a tqdm progress bar.
         The interface is checked
         via :meth:`supports_progress_interface <deeptime.util.callbacks.supports_progress_interface>`.
+    backend : str, default='c++'
+        The code that runs the k-means iterations and the assignment of data: 'c++', or 'zig' for an
+        implementation of the Euclidean metric with vector instructions and distance bounds. Both move the centers
+        the same way up to rounding, and the initial centers come from the same code with either. They differ in
+        the inertia of an iteration: 'zig' reports that of the new centers with the frames assigned to them, 'c++'
+        with the assignment the centers were computed from, so the tolerance can be met an iteration apart.
 
     References
     ----------
@@ -200,7 +209,7 @@ class KMeans(EstimatorTransformer):
 
     def __init__(self, n_clusters: int, max_iter: int = 500, metric='euclidean',
                  tolerance=1e-5, init_strategy: str = 'kmeans++', fixed_seed=False,
-                 n_jobs=None, initial_centers=None, progress=None):
+                 n_jobs=None, initial_centers=None, progress=None, backend='c++'):
         super(KMeans, self).__init__()
 
         self.n_clusters = n_clusters
@@ -213,6 +222,7 @@ class KMeans(EstimatorTransformer):
         self.n_jobs = handle_n_jobs(n_jobs)
         self.initial_centers = initial_centers
         self.progress = progress
+        self.backend = backend
 
     @property
     def initial_centers(self) -> Optional[np.ndarray]:
@@ -310,6 +320,15 @@ class KMeans(EstimatorTransformer):
         if value not in metrics.available:
             raise ValueError(f"Unknown metric {value}, available metrics: {metrics.available}")
         self._metric = value
+
+    @property
+    def backend(self) -> str:
+        """ The code that runs the iterations and the assignment, 'c++' or 'zig'. """
+        return self._backend
+
+    @backend.setter
+    def backend(self, value: str):
+        self._backend = check_backend(value)
 
     def fetch_model(self) -> Optional[KMeansModel]:
         """
@@ -448,7 +467,7 @@ class KMeans(EstimatorTransformer):
 
         # run k-means with all the data
         converged = False
-        impl = metrics[self.metric]
+        impl = implementation(self.metric, self.backend)
 
         if self.progress is not None:
             callback = KMeansCallback(self.progress, "KMeans iterations", self.max_iter, callback_loop)
@@ -465,7 +484,7 @@ class KMeans(EstimatorTransformer):
         else:
             warnings.warn(f"Algorithm did not reach convergence criterion"
                           f" of {self.tolerance} in {self.max_iter} iterations. Consider increasing max_iter.")
-        self._model = KMeansModel(metric=self.metric, tolerance=self.tolerance,
+        self._model = KMeansModel(metric=self.metric, tolerance=self.tolerance, backend=self.backend,
                                   cluster_centers=cluster_centers, inertias=cost, converged=converged)
 
         return self
@@ -486,11 +505,11 @@ class MiniBatchKMeans(KMeans):
     """
 
     def __init__(self, n_clusters, batch_size=100, max_iter=5, metric='euclidean', tolerance=1e-5,
-                 init_strategy='kmeans++', n_jobs=None, initial_centers=None):
+                 init_strategy='kmeans++', n_jobs=None, initial_centers=None, backend='c++'):
         super(MiniBatchKMeans, self).__init__(n_clusters, max_iter, metric,
                                               tolerance, init_strategy, False,
                                               n_jobs=n_jobs,
-                                              initial_centers=initial_centers)
+                                              initial_centers=initial_centers, backend=backend)
         self.batch_size = batch_size
 
     def fit(self, data, initial_centers=None, callback_init_centers=None, callback_loop=None, n_jobs=None):
@@ -503,7 +522,7 @@ class MiniBatchKMeans(KMeans):
         if self.initial_centers is None:
             self.initial_centers = self._pick_initial_centers(data, self.init_strategy, n_jobs, callback_init_centers)
         indices = np.arange(len(data))
-        self._model = KMeansModel(cluster_centers=self.initial_centers, metric=self.metric,
+        self._model = KMeansModel(cluster_centers=self.initial_centers, metric=self.metric, backend=self.backend,
                                   tolerance=self.tolerance, inertias=np.array([float('inf')]))
         for epoch in range(self.max_iter):
             np.random.shuffle(indices)
@@ -543,9 +562,10 @@ class MiniBatchKMeans(KMeans):
 
         if self._model is None:
             self._model = KMeansModel(cluster_centers=np.copy(self.initial_centers), metric=self.metric,
+                                      backend=self.backend,
                                       tolerance=self.tolerance, inertias=np.array([float('inf')]))
         data = to_single_nd_array(data)
-        impl = metrics[self.metric]
+        impl = implementation(self.metric, self.backend)
         self._model._cluster_centers = impl.kmeans.cluster(data, self._model.cluster_centers, n_jobs)[0]
         cost = impl.kmeans.cost_function(data, self._model.cluster_centers, n_jobs)
 

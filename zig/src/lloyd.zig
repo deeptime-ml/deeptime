@@ -91,7 +91,7 @@ pub fn Lloyd(comptime T: type) type {
         pub fn init(arena: std.mem.Allocator, in: Input(T), assignment: [*]i32) Error!Self {
             const dim = in.dim;
             const k = in.k;
-            if (dim == 0 or k == 0 or k > std.math.maxInt(i32)) return error.InvalidArgument;
+            if (k == 0 or k > std.math.maxInt(i32)) return error.InvalidArgument;
             const self: Self = .{
                 .frames = in.frames[0 .. in.n * dim],
                 .n = in.n,

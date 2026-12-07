@@ -4,14 +4,21 @@ CI runs each property for about a second. To fuzz for longer:  pytest tests/clus
 Failures are shrunk and saved to .hypothesis/, the next run replays them first.
 """
 import numpy as np
+import pytest
 from hypothesis import given, target, strategies as st
 from hypothesis.extra import numpy as hnp
 from numpy.testing import assert_array_equal
 
-import deeptime as dt
+from deeptime.clustering._backend import BACKENDS, implementation
 from tests.testing_utilities import fuzz
 
-impl = dt.clustering.metrics['euclidean']
+impl = None  # the implementation under test
+
+
+@pytest.fixture(autouse=True, params=BACKENDS)
+def backend(request, monkeypatch):
+    """Runs each property once per backend."""
+    monkeypatch.setitem(globals(), 'impl', implementation('euclidean', request.param))
 
 
 @st.composite

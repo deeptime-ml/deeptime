@@ -1,14 +1,17 @@
-"""Checks the Zig k-means against NumPy on random data.
+"""Checks the Zig k-means against NumPy on random data. Needs NumPy only, not deeptime.
 
-usage: python check.py [LIBRARY], default is the build that suits the CPU
+usage: python check.py [LIBRARY], default is the build in zig-out that suits the CPU
 """
 import ctypes as C
 import itertools
+import os
 import sys
 
 import numpy as np
 
-import zkm
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'src', 'deeptime', 'clustering'))
+import _zig  # noqa: E402, the ctypes module of the package, without the package
 
 
 def data(kind, n, dim, k, dtype, rng):
@@ -74,6 +77,31 @@ def check_stopping(lib, frames, centers, threads, max_iter=25):
     assert np.array_equal(assignment, lib.assign(frames, centers, threads))
 
 
+def check_raising_callback(lib, frames, centers, threads):
+    """What the callback raises ends the loop and comes out of it."""
+    calls = []
+
+    def callback():
+        calls.append(1)
+        raise KeyError
+
+    try:
+        lib.loop(frames, centers, threads, 25, -1., callback)
+    except KeyError:
+        assert len(calls) == 1
+    else:
+        raise AssertionError('the error of the callback is lost')
+
+
+def check_no_dimensions(lib, frames, centers, threads):
+    """Without coordinates every center is at distance zero, so the first one is the closest."""
+    assert not lib.assign(frames, centers, threads).any()
+    new_centers, assignment = lib.step(frames, centers, threads)
+    assert new_centers.shape == centers.shape and not assignment.any()
+    _, assignment, converged, iterations, inertias = lib.loop(frames, centers, threads, 5, 0.)
+    assert not assignment.any() and (converged, iterations) == (True, 1) and inertias[0] == 0
+
+
 def metrics(dtype):
     """The Euclidean metric as the two kinds of C function that the step takes."""
     c_float = C.c_float if dtype == np.float32 else C.c_double
@@ -94,7 +122,7 @@ def metrics(dtype):
 
 
 def main():
-    lib = zkm.Lib(sys.argv[1]) if len(sys.argv) > 1 else zkm.load()
+    lib = _zig.Library(sys.argv[1]) if len(sys.argv) > 1 else _zig.load([os.path.join(HERE, 'zig-out', 'lib')])
     rng = np.random.default_rng(0)
     cases = list(itertools.product(('blobs', 'grid'), (np.float32, np.float64), (2, 3, 5, 30), (1, 7, 150), (1, 3)))
     for kind, dtype, dim, k, threads in cases:
@@ -108,12 +136,13 @@ def main():
             check_step(few, centers, *lib.step(few, centers, threads, metric, metric_kind), exact=kind == 'grid')
         check_loop(lib, frames, centers, threads)
         check_stopping(lib, frames, centers, threads)
-        for empty in (frames[:, :0], centers[:0]):
-            try:
-                lib.assign(frames if empty.shape[1] else empty, empty, threads)
-            except ValueError:
-                continue
-            raise AssertionError('no dimensions or no centers must be refused')
+        check_raising_callback(lib, frames, centers, threads)
+        check_no_dimensions(lib, frames[:, :0], centers[:, :0], threads)
+        try:
+            lib.assign(frames, centers[:0], threads)
+        except ValueError:
+            continue
+        raise AssertionError('no centers must be refused')
     print(f'{lib.info()}: {len(cases)} cases passed')
 
 

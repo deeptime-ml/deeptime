@@ -1,6 +1,6 @@
 """Times the Zig loop against scikit-learn: 10 Lloyd iterations from the same centers.
 
-usage: OMP_NUM_THREADS=T python bench.py T [LIBRARY ...], without libraries the build that suits the CPU
+usage: OMP_NUM_THREADS=T python bench.py T [LIBRARY ...], without libraries the build in zig-out that suits the CPU
 """
 import os
 import sys
@@ -10,7 +10,9 @@ import warnings
 import numpy as np
 import sklearn.cluster
 
-import zkm
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'src', 'deeptime', 'clustering'))
+import _zig  # noqa: E402, the ctypes module of the package, without the package
 
 
 def blobs(n, dim, k, dtype):
@@ -44,7 +46,8 @@ def best(f, warmup=3, reps=5):
 def main():
     warnings.filterwarnings('ignore')
     threads = int(sys.argv[1])
-    libs = {os.path.basename(p)[len('libkm_'):-len('.so')]: zkm.Lib(p) for p in sys.argv[2:]} or {'zig': zkm.load()}
+    libs = ({os.path.basename(p)[len('libkm_'):-len('.so')]: _zig.Library(p) for p in sys.argv[2:]}
+            or {'zig': _zig.load([os.path.join(HERE, 'zig-out', 'lib')])})
     for make, n, dim, k in CASES:
         for dtype in ('float32', 'float64'):
             X, start = make(n, dim, k, dtype)

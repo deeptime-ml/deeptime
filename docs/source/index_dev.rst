@@ -15,6 +15,10 @@ Deeptime contains C++ extensions, so building from source needs a C++17 compiler
 command line tools). CMake and Ninja are fetched automatically by the build backend if they are not installed.
 On macOS, OpenMP support requires ``brew install libomp``.
 
+The ``zig`` backend of k-means is a library written in Zig (directory ``zig``). Its compiler comes with the build
+requirements, as the ``ziglang`` package, and compiles the library for the baseline of the CPU architecture and, on
+x86-64, for the levels v3 and v4; the build that suits the CPU is picked when the backend is first used.
+
 The current development version can be installed directly from GitHub
 
 .. code-block:: bash
@@ -36,7 +40,8 @@ Building as a standalone CMake project
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The C++ library and its tests can also be built directly with CMake. This requires Python (with development
-headers), NumPy and pybind11 to be available.
+headers), NumPy and pybind11 to be available, and Zig 0.17 either as the ``ziglang`` Python package or as ``zig``
+on the ``PATH``.
 
 .. code-block:: bash
 

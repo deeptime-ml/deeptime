@@ -1,7 +1,7 @@
 import numpy as np
 from deeptime.base import Model, Transformer
 
-from . import metrics
+from ._backend import check_backend, implementation
 from ..util.parallel import handle_n_jobs
 
 
@@ -19,6 +19,8 @@ class ClusterModel(Model, Transformer):
         The metric that was used for estimation, defaults to Euclidean metric.
     converged : bool, optional, default=False
         Whether the estimation converged.
+    backend : str, default='c++'
+        The code that assigns frames to cluster centers: 'c++' or, for the Euclidean metric, 'zig'.
 
     Examples
     --------
@@ -36,13 +38,14 @@ class ClusterModel(Model, Transformer):
     """
 
     def __init__(self, cluster_centers: np.ndarray, metric: str = 'euclidean',
-                 converged: bool = False):
+                 converged: bool = False, backend: str = 'c++'):
         super().__init__()
         if cluster_centers.ndim == 1:
             cluster_centers = cluster_centers[..., None]
         self._cluster_centers = cluster_centers
         self._metric = metric
         self._converged = converged
+        self._backend = check_backend(backend)
 
     @property
     def cluster_centers(self) -> np.ndarray:
@@ -86,6 +89,11 @@ class ClusterModel(Model, Transformer):
         return self._metric
 
     @property
+    def backend(self) -> str:
+        """ The code that assigns frames to cluster centers, 'c++' or 'zig'. """
+        return self._backend
+
+    @property
     def converged(self) -> bool:
         """
         Whether the estimation process converged. Per default this is set to False, which can also indicate that
@@ -117,6 +125,6 @@ class ClusterModel(Model, Transformer):
         n_jobs = handle_n_jobs(n_jobs)
         if data.ndim == 1:
             data = data[..., None]
-        impl = metrics[self.metric]
+        impl = implementation(self.metric, self.backend)
         dtraj = impl.assign(data, self.cluster_centers, n_jobs)
         return dtraj

@@ -1,4 +1,7 @@
-"""ctypes wrapper of the Zig k-means."""
+"""The Euclidean k-means of the Zig library in zig/ of the repository, called through ctypes.
+
+Imports NumPy only: zig/check.py tests a build of the library with this module and without the package.
+"""
 import ctypes as C
 import os
 import sys
@@ -7,8 +10,10 @@ import numpy as np
 
 _FLOAT = {np.dtype(np.float32): ('f32', C.c_float), np.dtype(np.float64): ('f64', C.c_double)}
 _ERRORS = {-1: (MemoryError, 'k-means ran out of memory'),
-           -2: (ValueError, 'k-means needs at least one center and one dimension')}
-_CALLBACK = C.CFUNCTYPE(None, C.c_void_p)
+           -2: (ValueError, 'k-means needs at least one center')}
+_CALLBACK = C.CFUNCTYPE(C.c_bool, C.c_void_p)
+# the name `zig build` gives the library of a CPU level
+_FILE = {'darwin': 'libkm_{}.dylib', 'win32': 'km_{}.dll'}.get(sys.platform, 'libkm_{}.so')
 
 
 class _Input(C.Structure):
@@ -16,7 +21,7 @@ class _Input(C.Structure):
                 ('centers', C.c_void_p), ('k', C.c_size_t), ('threads', C.c_int)]
 
 
-class Lib:
+class Library:
     """One build of the library. Frames (n x dim) and centers (k x dim) are C-contiguous and of one float type."""
 
     def __init__(self, path):
@@ -62,20 +67,47 @@ class Lib:
         """Steps until the cost changes by at most `tolerance` relative to itself, never with a negative one.
 
         -> centers, their assignment, whether the tolerance was met, the steps taken, the cost after each step.
-        The callback is called without arguments after each step that did not meet the tolerance.
+        The callback is called without arguments after each step that did not meet the tolerance. What it raises,
+        or a Ctrl-C during a step, ends the loop and is raised from here.
         """
         centers_out, assignment = np.empty_like(centers), np.empty(len(frames), dtype=np.int32)
         inertias = np.empty(max(max_iter, 0), dtype=frames.dtype)
         iterations = C.c_int()
+        raised = []
+        after_step = _after_step(callback, raised)
+        next(after_step)
         code = self._call('loop', frames, centers, threads, C.c_int(max_iter), _FLOAT[frames.dtype][1](tolerance),
-                          _CALLBACK(lambda _: callback()) if callback is not None else None, None,
+                          _CALLBACK(after_step.send), None,
                           centers_out.ctypes, assignment.ctypes, inertias.ctypes, C.byref(iterations))
+        if raised:
+            raise raised[0]
         return centers_out, assignment, code == 0, iterations.value, inertias[:iterations.value]
 
 
-def load(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'zig-out', 'lib')):
-    """The build in `directory`, where `zig build` puts them, that suits this CPU."""
-    file = os.path.join(directory, 'libkm_{}.dylib' if sys.platform == 'darwin' else 'libkm_{}.so')
-    baseline = Lib(file.format('baseline'))
-    best = baseline.lib.km_best_build().decode()
-    return baseline if best == 'baseline' else Lib(file.format(best))
+def _after_step(callback, raised):
+    """A generator whose `send` is the callback of the library: it runs `callback` and returns whether to end the loop.
+
+    ctypes drops what a callback raises, so errors go to `raised`. A generator and not a function, because Python
+    raises the KeyboardInterrupt of a Ctrl-C during the step where the callback starts to run: here that is inside
+    the `try`, in a function it would be before it.
+    """
+    while True:
+        try:
+            yield bool(raised)
+            if callback is not None:
+                callback()
+        except GeneratorExit:
+            return
+        except BaseException as error:
+            raised.append(error)
+
+
+def load(directories):
+    """The build that suits this CPU, from the first of `directories` that has the library."""
+    for directory in directories:
+        file = os.path.join(directory, _FILE)
+        if os.path.exists(file.format('baseline')):
+            baseline = Library(file.format('baseline'))
+            best = baseline.lib.km_best_build().decode()
+            return baseline if best == 'baseline' else Library(file.format(best))
+    raise ImportError(f"no {_FILE.format('baseline')} in {list(directories)}: the Zig k-means was not built")
