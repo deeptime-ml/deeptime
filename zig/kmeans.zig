@@ -19,13 +19,19 @@ fn lanes(comptime T: type) comptime_int {
 // ---------------------------------------------------------------------------------------------------------------
 // threads: tasks of std.Io.Threaded, the caller is worker 0
 
-// not Threaded.init: that replaces the SIGIO and SIGPIPE handlers of the process
-var threaded: Io.Threaded = blk: {
-    var t: Io.Threaded = .init_single_threaded;
-    t.allocator = alloc;
-    t.async_limit = .unlimited;
-    break :blk t;
-};
+var threaded: Io.Threaded = undefined;
+var threaded_state: std.atomic.Value(enum(u8) { none, starting, ready }) = .init(.none);
+
+// started by the first pass with several threads; Threaded.init replaces the SIGIO and SIGPIPE handlers of the process
+fn pool() Io {
+    if (threaded_state.load(.acquire) != .ready) {
+        if (threaded_state.cmpxchgStrong(.none, .starting, .acquire, .acquire) == null) {
+            threaded = .init(alloc, .{ .async_limit = .unlimited });
+            threaded_state.store(.ready, .release);
+        } else while (threaded_state.load(.acquire) != .ready) std.atomic.spinLoopHint();
+    }
+    return threaded.io();
+}
 
 const JobFn = *const fn (*anyopaque, usize, usize) void;
 
@@ -35,7 +41,7 @@ fn task(func: JobFn, ctx: *anyopaque, tid: usize, n: usize) void {
 
 fn runRaw(n: usize, ctx: *anyopaque, func: JobFn) void {
     if (n == 1) return func(ctx, 0, 1);
-    const io = threaded.io();
+    const io = pool();
     var group: Io.Group = .init;
     for (1..n) |tid| group.async(io, task, .{ func, ctx, tid, n });
     func(ctx, 0, n);
