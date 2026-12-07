@@ -1,4 +1,5 @@
 //! zig build: the k-means library in zig-out/lib, as a baseline build and, for x86-64, one for each higher level.
+//! The Python package loads them from there, see src/deeptime/clustering/_zig.py.
 const std = @import("std");
 
 const Level = struct { name: []const u8, model: std.Target.Query.CpuModel };
@@ -9,24 +10,37 @@ const x86_64_levels: []const Level = &.{
 };
 
 pub fn build(b: *std.Build) void {
-    const optimize = b.option(std.builtin.Optimize, "optimize", "default: fast") orelse .fast;
+    const options: Options = .{
+        .optimize = b.option(std.builtin.Optimize, "optimize", "default: fast") orelse .fast,
+        .strip = b.option(bool, "strip", "leave out debug information"),
+    };
     var query = b.standardTargetOptionsQueryOnly(.{});
-    addLibrary(b, &query, optimize, .{ .name = "baseline", .model = .baseline });
+    addLibrary(b, &query, options, .{ .name = "baseline", .model = .baseline });
     if (b.resolveTargetQuery(query).result.cpu.arch == .x86_64) {
-        for (x86_64_levels) |level| addLibrary(b, &query, optimize, level);
+        for (x86_64_levels) |level| addLibrary(b, &query, options, level);
     }
 }
 
-fn addLibrary(b: *std.Build, query: *std.Target.Query, optimize: std.builtin.Optimize, level: Level) void {
+const Options = struct { optimize: std.builtin.Optimize, strip: ?bool };
+
+fn addLibrary(b: *std.Build, query: *std.Target.Query, options: Options, level: Level) void {
     query.cpu_model = level.model;
-    b.installArtifact(b.addLibrary(.{
+    const library = b.addLibrary(.{
         .linkage = .dynamic,
         .name = b.fmt("km_{s}", .{level.name}),
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
             .target = b.resolveTargetQuery(query.*),
-            .optimize = optimize,
+            .optimize = options.optimize,
+            .strip = options.strip,
             .link_libc = true,
         }),
-    }));
+    });
+    // the library alone, in lib on Windows as well
+    const install = b.addInstallArtifact(library, .{
+        .dest_dir = .{ .override = .lib },
+        .implib_dir = .disabled,
+        .pdb_dir = .disabled,
+    });
+    b.getInstallStep().dependOn(&install.step);
 }
