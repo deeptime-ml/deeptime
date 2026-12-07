@@ -190,6 +190,12 @@ def test_birth_death_chain(fixed_seed, sparse):
     assert_allclose(reference_timescales[1:], msm.timescales(k - 1), rtol=1e-5)
 
 
+@pytest.mark.parametrize("sparse", [False, True], ids=["dense", "sparse"])
+def test_is_real(sparse):
+    dtraj = deeptime.data.double_well_discrete().dtraj
+    assert_(estimate_markov_model(dtraj, 1, sparse=sparse).is_real)
+
+
 class TestMSMRevPi(unittest.TestCase):
     r"""Checks if the MLMSM correctly handles the active set computation
     if a stationary distribution is given"""

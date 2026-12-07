@@ -536,7 +536,7 @@ class MarkovStateModel(Model):
     def is_real(self):
         r""" Checks if all eigenvalues as well as eigenvectors/functions are real. """
         return np.all(np.isreal(self.eigenvalues())) and \
-               np.all(np.isreal(self.eigenvectors_left()) & np.isreal(self.eigenvectors_right()))
+               np.all(np.isreal(self.eigenvectors_left())) and np.all(np.isreal(self.eigenvectors_right()))
 
     def propagate(self, p0, k: int):
         r""" Propagates the initial distribution p0 k times
