@@ -1,6 +1,11 @@
 import numpy as np
 
 
+def _result_dtype(data: np.ndarray):
+    # kernel values are real numbers, so integer data must not truncate them
+    return data.dtype if np.issubdtype(data.dtype, np.inexact) else np.float64
+
+
 class Kernel:
     r""" The base class of all kernels. Provides interfaces to evaluating the kernel on points in state space
     as well as computing the kernel matrix / Gramian.
@@ -73,7 +78,7 @@ class Kernel:
         m = data_1.shape[0]
         n = data_2.shape[0]
 
-        result = np.empty([m, n], dtype=data_1.dtype)
+        result = np.empty([m, n], dtype=_result_dtype(data_1))
         for i, x in enumerate(data_1):
             for j, y in enumerate(data_2):
                 result[i, j] = self(x, y)
@@ -110,7 +115,7 @@ class ProductKernel(Kernel):
 
     def apply(self, data_1: np.ndarray, data_2: np.ndarray) -> np.ndarray:
         result = self._k1.apply(data_1, data_2) * self._k2.apply(data_1, data_2)
-        return result.astype(data_1.dtype, copy=False)
+        return result.astype(_result_dtype(data_1), copy=False)
 
     def __str__(self):
         return f"{self._k1} * {self._k2}"
