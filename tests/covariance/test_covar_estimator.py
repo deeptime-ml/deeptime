@@ -439,3 +439,20 @@ class TestCovarEstimatorWeightsList(unittest.TestCase):
         c.fit(x, weights=np.ones((len(x),))).fetch_model()
         c.fit(x, weights=None).fetch_model()
         c.fit(x, weights=x[:, 0]).fetch_model()
+
+
+def test_partial_fit_weights_object():
+    class WeightObject:
+        def weights(self, X):
+            return X[:, 0] + 1.
+
+    data = np.random.default_rng(42).uniform(size=(100, 2))
+    for lagtime in (0, 5):
+        x = (data[:-lagtime], data[lagtime:]) if lagtime > 0 else data
+        x0 = x[0] if lagtime > 0 else x
+        cov = Covariance(lagtime=lagtime, compute_c0t=lagtime > 0)
+        ref = Covariance(lagtime=lagtime, compute_c0t=lagtime > 0)
+        model = cov.partial_fit(x, weights=WeightObject()).fetch_model()
+        expected = ref.partial_fit(x, weights=x0[:, 0] + 1.).fetch_model()
+        np.testing.assert_allclose(model.cov_00, expected.cov_00)
+        np.testing.assert_allclose(model.mean_0, expected.mean_0)

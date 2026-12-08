@@ -485,7 +485,7 @@ class Covariance(Estimator):
         else:
             x, y = data, None
         if weights is not None and hasattr(weights, 'weights'):
-            weights = weights(x)
+            weights = weights.weights(x)
         try:
             self._rc.add(x, y, column_selection=column_selection, weights=weights)
         except MemoryError:
