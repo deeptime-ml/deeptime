@@ -3,7 +3,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 import networkx as nx
 import pytest
+from matplotlib.patches import FancyArrowPatch
 from numpy.testing import assert_raises
+from scipy.sparse import csr_matrix
 
 from deeptime.plots.network import Network, plot_markov_model
 from deeptime.markov.msm import MarkovStateModel
@@ -110,3 +112,12 @@ def test_flux():
     from deeptime.plots import plot_flux
     ax, _ = plot_flux(flux, flux_scale=100)
     ax.set_aspect('equal')
+
+
+@pytest.mark.parametrize("sparse", [False, True], ids=lambda x: f"sparse={x}")
+@pytest.mark.parametrize("minflux,n_arrows", [(0.01, 2), (0.02, 0)])
+def test_msm_minflux(sparse, minflux, n_arrows):
+    P = np.array([[0.98, 0.02], [0.5, 0.5]])  # off-diagonal fluxes are 0.019
+    ax = plt.figure().gca()
+    plot_markov_model(csr_matrix(P) if sparse else P, pos=np.array([[0., 0.], [1., 1.]]), minflux=minflux, ax=ax)
+    assert sum(isinstance(patch, FancyArrowPatch) for patch in ax.patches) == n_arrows
