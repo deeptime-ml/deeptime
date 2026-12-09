@@ -119,3 +119,11 @@ def test_expected_counts_stationary(setting, sparse_mode, statdist):
     EC_n = expected_counts_stationary(T, N, mu=mu if statdist else None)
     EC_true = N * D_mu.dot(T)
     assert_allclose(EC_true, EC_n)
+
+
+def test_expected_counts_complex_eigenvalues():
+    P = np.array([[.2, .7, .1], [.1, .2, .7], [.6, .1, .3]])
+    p0 = np.array([1., 0., 0.])
+    for n in range(1, 8):
+        reference = sum(p0 @ np.linalg.matrix_power(P, k) for k in range(n))[:, None] * P
+        np.testing.assert_allclose(expected_counts(P, p0, n), reference, atol=1e-12)
