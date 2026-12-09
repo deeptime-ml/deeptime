@@ -209,3 +209,9 @@ def test_timescales_inf2():
         tsn = timescales(0.5 * T + 0.5 * P)
         assert_allclose(tsn, ts)
         assert issubclass(w[-1].category, ImaginaryEigenValueWarning)
+
+
+def test_left_eigenvectors_complex_eigenvalues():
+    P = np.array([[.2, .7, .1], [.1, .2, .7], [.6, .1, .3]])
+    left = eigenvectors(P, right=False)
+    np.testing.assert_allclose(left @ P, eigenvalues(P)[:, None] * left, atol=1e-12)

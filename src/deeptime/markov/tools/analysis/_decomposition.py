@@ -188,6 +188,8 @@ def eigenvectors(T, k=None, right=True, reversible=False, mu=None, ncv=None):
     else:
         if not is_sparse:
             val, vecs = la.eig(T, left=not right, right=right)
+            if not right:
+                vecs = vecs.conj()  # scipy yields vl with vl^H T = w vl^H
         else:
             val, vecs = sla.eigs(T if right else T.transpose(), k=k, which='LM', ncv=ncv)
         perm = np.argsort(np.abs(val))[::-1][:k]
