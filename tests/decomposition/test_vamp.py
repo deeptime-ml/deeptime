@@ -87,6 +87,31 @@ def test_scaling_only_affects_projection(estimator, scaling):
     np.testing.assert_allclose(scaled.feature_component_correlation, correlation, atol=1e-10)
 
 
+@pytest.mark.parametrize("estimator", [VAMP, TICA], ids=lambda x: x.__name__)
+@pytest.mark.parametrize("dim", [None, 2])
+def test_vampe_score_of_test_data(estimator, dim):
+    random_state = np.random.RandomState(53)
+    step = np.array([[.95, -.2, 0.], [.1, .9, .2], [0., -.2, .7]])
+    data = random_state.normal(size=(800, 3))
+    for t in range(1, len(data)):
+        data[t] += step @ data[t - 1]
+    lag = 5
+    train, test = data[:400], data[400:]  # short enough for their means to differ
+    model = estimator(lagtime=lag).fit(train).fetch_model()
+    test_model = estimator(lagtime=lag).fit(test).fetch_model()
+    assert not np.allclose(model.cov.mean_0, test_model.cov.mean_0, atol=1e-1)
+
+    x, y = test[:-lag], test[lag:]
+    if estimator is TICA:  # reversible estimate
+        x, y = np.concatenate([x, y]), np.concatenate([y, x])
+    # singular functions of the model on the test data, the first one is the constant function
+    f = np.column_stack([np.ones(len(x)), (x - model.cov.mean_0) @ model.singular_vectors_left[:, :dim]])
+    g = np.column_stack([np.ones(len(y)), (y - model.cov.mean_t) @ model.singular_vectors_right[:, :dim]])
+    k = np.diag(np.concatenate([[1.], model.singular_values[:dim]]))
+    reference = np.trace(2 * k @ f.T @ g - k @ f.T @ f @ k @ g.T @ g / len(x)) / len(x)
+    np.testing.assert_allclose(model.score(r="E", test_model=test_model, dim=dim), reference)
+
+
 @pytest.fixture(params=['trajectory', 'time-lagged-ds', 'concat-time-lagged-ds', 'traj-ds', 'trajs-ds'])
 def full_rank_time_series(request):
     """ Yields a time series of which the propagator has full rank (7 in this case as data is mean-free). """
