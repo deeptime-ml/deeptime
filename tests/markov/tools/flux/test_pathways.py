@@ -133,3 +133,11 @@ def test_with_almost_converged_stat_dist(sparse_mode):
 
     F = ReactiveFlux(A, B, netflux, stationary_distribution=mu, qminus=qminus, qplus=qplus, gross_flux=grossflux)
     F.pathways(1.0)
+
+
+def test_pathways_stays_callable():
+    import deeptime.markov.tools.flux as flux
+    net_flux = csr_matrix(np.array([[0., 1., 0.], [0., 0., 1.], [0., 0., 0.]]))
+    for _ in range(2):
+        paths, capacities = flux.pathways(net_flux, [0], [2])
+        assert_equal(paths[0], [0, 1, 2])
