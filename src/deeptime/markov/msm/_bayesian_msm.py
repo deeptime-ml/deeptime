@@ -203,7 +203,7 @@ class BayesianMSM(_MSMBaseEstimator):
 
         from deeptime.markov import TransitionCountModel
         if isinstance(data, TransitionCountModel) or is_square_matrix(data):
-            return self.fit_from_counts(data)
+            return self.fit_from_counts(data, callback=callback, **kw)
         elif isinstance(data, MarkovStateModel):
             return self.fit_from_msm(data, callback=callback, **kw)
         else:
