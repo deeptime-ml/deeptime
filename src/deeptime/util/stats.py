@@ -99,8 +99,8 @@ def confidence_interval(data, conf=0.95, remove_nans=False):
         mean, lower, upper = _confidence_interval_1d(data)
         return lower, upper
     else:
-        lower = np.zeros_like(data[0])
-        upper = np.zeros_like(data[0])
+        lower = np.zeros_like(data[0], dtype=np.result_type(data.dtype, np.float32))
+        upper = np.zeros_like(lower)
 
         # compute interval for each column
 

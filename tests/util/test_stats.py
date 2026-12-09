@@ -3,6 +3,7 @@ import pytest
 from numpy.testing import assert_, assert_equal
 
 from deeptime.util import energy2d
+from deeptime.util.stats import confidence_interval
 from deeptime.data import double_well_2d
 
 
@@ -17,3 +18,10 @@ def test_energy2d(shift_energy):
         assert_(np.any(energy.energies == 0))
     else:
         assert_(np.all(energy.energies > 0))
+
+
+def test_confidence_interval_integer_data():
+    data = np.array([[0, 10], [1, 11], [2, 13], [7, 20]])
+    bounds, reference = confidence_interval(data, .5), confidence_interval(data.astype(float), .5)
+    np.testing.assert_allclose(bounds, reference)
+    np.testing.assert_allclose(reference[0], [1.05, 11 + 1 / 14])
