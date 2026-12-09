@@ -301,7 +301,8 @@ class MarkovStateModel(Model):
         # set stationary distribution to None, gets recomputed in the constructor
         return MarkovStateModel(transition_matrix, stationary_distribution=None,
                                 reversible=self.reversible, n_eigenvalues=min(self.n_eigenvalues, len(states)),
-                                ncv=self.ncv, count_model=count_model)
+                                ncv=self.ncv, count_model=count_model, lagtime=self.lagtime,
+                                transition_matrix_tolerance=self.transition_matrix_tolerance)
 
     ################################################################################
     # Spectral quantities

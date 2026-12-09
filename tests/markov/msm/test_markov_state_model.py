@@ -124,3 +124,12 @@ def test_submodel_4_states():
 def test_simulate_seed_fixes_start():
     msm = MarkovStateModel(np.full((6, 6), 1 / 6))
     assert len({tuple(msm.simulate(5, seed=1)) for _ in range(10)}) == 1
+
+
+def test_submodel_keeps_lagtime():
+    P = np.array([[.9, .1, 0., 0.], [.1, .8, .1, 0.], [0., .1, .8, .1], [0., 0., .1, .9]])
+    msm = MarkovStateModel(P, lagtime=5, transition_matrix_tolerance=1e-6)
+    sub = msm.submodel([0, 1, 2])
+    assert_equal(sub.lagtime, 5)
+    assert_equal(sub.transition_matrix_tolerance, 1e-6)
+    assert_almost_equal(sub.timescales(), -5 / np.log(np.sort(np.linalg.eigvals(sub.transition_matrix))[::-1][1:]))
