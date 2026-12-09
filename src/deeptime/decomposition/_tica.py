@@ -147,8 +147,9 @@ class TICA(VAMP):
         except ZeroRankError:
             raise ZeroRankError('All input features are constant in all time steps. '
                                 'No dimension would be left after dimension reduction.')
+        scaling_factors = None
         if scaling in ('km', 'kinetic_map'):  # scale by eigenvalues
-            eigenvectors *= eigenvalues[None, :]
+            scaling_factors = eigenvalues
         elif scaling == 'commute_map':  # scale by (regularized) timescales
             lagtime = covariances.lagtime
             timescales = 1. - lagtime / np.log(np.abs(eigenvalues))
@@ -156,11 +157,11 @@ class TICA(VAMP):
             regularized_timescales = 0.5 * timescales * np.maximum(
                 np.tanh(np.pi * ((timescales - lagtime) / lagtime) + 1), 0)
 
-            eigenvectors *= np.sqrt(regularized_timescales / 2)
+            scaling_factors = np.sqrt(regularized_timescales / 2)
 
         return VAMP._DiagonalizationResults(
             rank0=rank, rankt=rank, singular_values=eigenvalues,
-            left_singular_vecs=eigenvectors, right_singular_vecs=eigenvectors
+            left_singular_vecs=eigenvectors, right_singular_vecs=eigenvectors, scaling_factors=scaling_factors
         )
 
     @property

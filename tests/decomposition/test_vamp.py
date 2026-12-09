@@ -11,7 +11,7 @@ from deeptime.covariance import Covariance, CovarianceModel
 from deeptime.util.data import timeshifted_split, TimeLaggedDataset, TimeLaggedConcatDataset, TrajectoryDataset, \
     TrajectoriesDataset
 from deeptime.data import ellipsoids
-from deeptime.decomposition import TransferOperatorModel, CovarianceKoopmanModel, VAMP, cvsplit_trajs
+from deeptime.decomposition import TransferOperatorModel, CovarianceKoopmanModel, VAMP, TICA, cvsplit_trajs
 from tests.markov.msm.test_mlmsm import estimate_markov_model
 
 
@@ -58,6 +58,33 @@ def test_propagate(components):
                 K[i, i] = 0.
     if components is None:
         np.testing.assert_array_almost_equal(fwd, data @ K)
+
+
+@pytest.mark.parametrize("estimator,scaling", [(VAMP, "kinetic_map"), (TICA, "kinetic_map"), (TICA, "commute_map")],
+                         ids=lambda x: x if isinstance(x, str) else x.__name__)
+def test_scaling_only_affects_projection(estimator, scaling):
+    random_state = np.random.RandomState(42)
+    step = np.array([[.9, -.4, 0.], [.2, .8, .3], [0., -.3, .6]])
+    data = random_state.normal(size=(2000, 3))
+    for t in range(1, len(data)):
+        data[t] += step @ data[t - 1]
+    lag = 2
+    unscaled = estimator(lagtime=lag, scaling=None).fit(data).fetch_model()
+    scaled = estimator(lagtime=lag, scaling=scaling).fit(data).fetch_model()
+    assert not np.allclose(scaled.transform(data), unscaled.transform(data))
+
+    np.testing.assert_allclose(scaled.singular_vectors_left, unscaled.singular_vectors_left)
+    np.testing.assert_allclose(scaled.singular_vectors_right, unscaled.singular_vectors_right)
+    for r in (1, 2, "E"):
+        np.testing.assert_allclose(scaled.score(r), unscaled.score(r))
+    obs = np.eye(3)
+    np.testing.assert_allclose(scaled.expectation(obs, obs, lag_multiple=2),
+                               unscaled.expectation(obs, obs, lag_multiple=2))
+
+    # the frames the instantaneous covariance was estimated from
+    frames = np.concatenate([data[:-lag], data[lag:]]) if estimator is TICA else data[:-lag]
+    correlation = np.corrcoef(frames.T, scaled.transform(frames).T)[:3, 3:]
+    np.testing.assert_allclose(scaled.feature_component_correlation, correlation, atol=1e-10)
 
 
 @pytest.fixture(params=['trajectory', 'time-lagged-ds', 'concat-time-lagged-ds', 'traj-ds', 'trajs-ds'])

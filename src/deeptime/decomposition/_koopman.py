@@ -150,11 +150,11 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     Parameters
     ----------
     instantaneous_coefficients : (n, k) ndarray
-        The coefficient matrix :math:`U`.
+        The coefficient matrix :math:`U` of the left singular functions.
     singular_values : (k,) ndarray
         Singular values :math:`\sigma_i`.
-    instantaneous_coefficients : (n, k) ndarray
-        The coefficient matrix :math:`V`.
+    timelagged_coefficients : (n, k) ndarray
+        The coefficient matrix :math:`V` of the right singular functions.
     cov : CovarianceModel
         Covariances :math:`C_{00}`, :math:`C_{0t}`, and :math:`C_{tt}`.
     rank_0 : int
@@ -172,15 +172,23 @@ class CovarianceKoopmanModel(TransferOperatorModel):
         Transforms the current state :math:`x_t` to :math:`\chi_0(x_t)`. Defaults to :math:`\chi_0(x) = x`.
     timelagged_obs : Callable, optional, default=identity
         Transforms the future state :math:`x_{t+\tau}` to :math:`\chi_1(x_{t+\tau})`. Defaults to :math:`\chi_1(x) = x`.
+    scaling_factors : (k,) ndarray, optional, default=None
+        Factors by which the singular functions are scaled in the projection.
     """
 
     def __init__(self, instantaneous_coefficients, singular_values, timelagged_coefficients, cov,
                  rank_0: int, rank_t: int, dim=None, var_cutoff=None, scaling=None, epsilon=1e-10,
                  instantaneous_obs: Callable[[np.ndarray], np.ndarray] = Identity(),
-                 timelagged_obs: Callable[[np.ndarray], np.ndarray] = Identity()):
+                 timelagged_obs: Callable[[np.ndarray], np.ndarray] = Identity(),
+                 scaling_factors: Optional[np.ndarray] = None):
         if not singular_values.ndim == 1:
             assert is_diagonal_matrix(singular_values)
             singular_values = np.diag(singular_values)
+        self._singular_vectors_left = instantaneous_coefficients
+        self._singular_vectors_right = timelagged_coefficients
+        if scaling_factors is not None:
+            instantaneous_coefficients = instantaneous_coefficients * scaling_factors
+            timelagged_coefficients = timelagged_coefficients * scaling_factors
         self._whitening_instantaneous = WhiteningTransform(instantaneous_coefficients,
                                                            cov.mean_0 if cov.data_mean_removed else None)
         self._whitening_timelagged = WhiteningTransform(timelagged_coefficients,
@@ -207,12 +215,12 @@ class CovarianceKoopmanModel(TransferOperatorModel):
 
     @property
     def instantaneous_coefficients(self) -> np.ndarray:
-        r""" Coefficient matrix :math:`U`. """
+        r""" Coefficient matrix :math:`U` of the projection, including the :attr:`scaling`. """
         return self._instantaneous_coefficients
 
     @property
     def timelagged_coefficients(self) -> np.ndarray:
-        r""" Coefficient matrix :math:`V`. """
+        r""" Coefficient matrix :math:`V` of the projection, including the :attr:`scaling`. """
         return self._timelagged_coefficients
 
     @property
@@ -223,14 +231,14 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     @property
     def singular_vectors_left(self) -> np.ndarray:
         """Transformation matrix that represents the linear map from mean-free feature space
-        to the space of left singular functions."""
-        return self.instantaneous_coefficients
+        to the space of left singular functions. Not affected by the :attr:`scaling`."""
+        return self._singular_vectors_left
 
     @property
     def singular_vectors_right(self) -> np.ndarray:
         """Transformation matrix that represents the linear map from mean-free feature space
-        to the space of right singular functions."""
-        return self.timelagged_coefficients
+        to the space of right singular functions. Not affected by the :attr:`scaling`."""
+        return self._singular_vectors_right
 
     @property
     def singular_values(self) -> np.ndarray:
