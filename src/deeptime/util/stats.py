@@ -1,4 +1,5 @@
 import math
+import warnings
 from typing import Union, Callable, List, Any, Iterable
 
 import numpy as np
@@ -93,7 +94,11 @@ def confidence_interval(data, conf=0.95, remove_nans=False):
             return x[i1] + (p - i1) * (x[i2] - x[i1])
 
     if conf == 1.:
-        return np.min(data, axis=0), np.max(data, axis=0)
+        if not remove_nans:
+            return np.min(data, axis=0), np.max(data, axis=0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)  # all-nan slices
+            return np.nanmin(data, axis=0), np.nanmax(data, axis=0)
 
     if data.ndim == 1:
         mean, lower, upper = _confidence_interval_1d(data)
