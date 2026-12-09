@@ -1284,6 +1284,10 @@ class MarkovStateModel(Model):
             common_states_cm = cm.symbols_to_states(common_symbols)
             # only set counts for common states
             c0t_test[np.ix_(common_states, common_states)] = cm.count_matrix[np.ix_(common_states_cm, common_states_cm)]
+            # VAMP-E is not invariant under scaling of the covariances, use the same normalization as the model
+            n_test = c0t_test.sum()
+            if n_test > 0:
+                c0t_test *= koopman_model.cov.cov_0t.sum() / n_test
             c00_test = np.diag(c0t_test.sum(axis=1))
             ctt_test = np.diag(c0t_test.sum(axis=0))
             assert koopman_model.cov.cov_00.shape == c00_test.shape
