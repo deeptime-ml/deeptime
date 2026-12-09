@@ -303,16 +303,24 @@ def vamp_score_cv(fit_fetch: Union[Estimator, Callable], trajs, blocksize: Optio
         random_state = np.random.RandomState(random_state)
     assert isinstance(random_state, np.random.RandomState)
 
-    args = [(i, fit_fetch, ttrajs, r, dim, blocksize, blocksplit, sliding, random_state, n_jobs) for i in range(n)]
+    def split():
+        if blocksplit:
+            trajs_split = blocksplit_trajs(ttrajs, blocksize=blocksize, sliding=sliding, random_state=random_state)
+        else:
+            trajs_split = ttrajs
+            assert len(trajs_split) > 1, "Need at least two trajectories if blocksplit " \
+                                         "is not used to decompose the data."
+        return cvsplit_trajs(trajs_split, random_state=random_state)
+
+    # a copy of the random state in each worker process would yield the same split for all folds
+    args = [(fold, fit_fetch, *split(), r, dim, n_jobs) for fold in range(n)]
 
     if n_jobs > 1:
         with joining(multiprocessing_context().Pool(processes=n_jobs)) as pool:
-            for result in pool.imap_unordered(_worker, args):
-                fold, score = result
+            for fold, score in pool.imap_unordered(_worker, args):
                 scores[fold] = score
     else:
-        for fold in range(n):
-            _, score = _worker(args[fold])
+        for fold, score in map(_worker, args):
             scores[fold] = score
     return scores
 
@@ -328,17 +336,9 @@ class _FitFetch:
 
 def _worker(args):
     from deeptime.markov.msm import MarkovStateModel
-    fold, fit_fetch, ttrajs, r, dim, blocksize, blocksplit, sliding, random_state, n_jobs = args
+    fold, fit_fetch, trajs_train, trajs_test, r, dim, n_jobs = args
 
     with threadpool_limits(limits=1 if n_jobs > 1 else None, user_api='blas'):
-        if blocksplit:
-            trajs_split = blocksplit_trajs(ttrajs, blocksize=blocksize, sliding=sliding,
-                                           random_state=random_state)
-        else:
-            trajs_split = ttrajs
-            assert len(trajs_split) > 1, "Need at least two trajectories if blocksplit " \
-                                         "is not used to decompose the data."
-        trajs_train, trajs_test = cvsplit_trajs(trajs_split, random_state=random_state)
         # this is supposed to construct a markov state model from data directly, for example what fit_fetch could do is
         train_model = fit_fetch(trajs_train)
         if isinstance(train_model, MarkovStateModel):
