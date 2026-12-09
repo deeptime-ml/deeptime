@@ -34,9 +34,10 @@ class Network:
         state drawn as a circle with twice the volume of the first.
     state_scale : float, default=1.
         Uniform scaling factor for `state_sizes`.
-    state_colors : str or list of float, default='#ff5500'
+    state_colors : str, list of float, or list of colors, default='#ff5500'
         The color to use for drawing states. If given as list of float, uses the colormap (`cmap` argument) to
-        determine the color.
+        determine the color. Otherwise a list with one matplotlib color per state, e.g., color names, hex codes,
+        or rgb(a) values.
     state_labels : None or 'auto' or list of str, default='auto'
         The state labels. If 'auto', just enumerates the states. In case of `None` no state labels are depicted,
         otherwise assigns each state its label based on the list.
@@ -275,14 +276,12 @@ class Network:
         if isinstance(value, str):
             state_colors = np.array([colors.to_rgba(value)] * self.n_nodes)
         else:
-            state_colors = ensure_number_array(value)
-            if state_colors.ndim == 1:
-                state_colors = np.array([self.cmap(x) for x in state_colors])
-            elif state_colors.ndim == 2 and state_colors.shape[1] in (3, 4):
-                pass  # ok: rgb(a) values
+            try:
+                scalars = ensure_number_array(value, ndim=1)
+            except ValueError:
+                state_colors = colors.to_rgba_array(value)  # one color per state
             else:
-                raise ValueError(f"state color(s) can only be individual color or float range or rgb(a) values "
-                                 f"but was {state_colors}")
+                state_colors = np.array([self.cmap(x) for x in scalars])
         if len(state_colors) != self.n_nodes:
             raise ValueError(f"Mismatch between n_states and #state_colors ({self.n_nodes} vs {len(state_colors)}).")
         self._state_colors = state_colors
@@ -478,7 +477,7 @@ def plot_markov_model(msm: Union[MarkovStateModel, np.ndarray], pos=None, state_
         string :
             a Hex code for a single color used for all states
         array :
-            n values in [0,1] which will result in a grayscale plot
+            n values in [0,1] which are mapped to colors by the default matplotlib colormap
         list :
             of len = nstates, with a color for each state. The list can mix strings, RGB values and
             hex codes, e.g. :py:obj:`state_colors` = ['g', 'red', [.23, .34, .35], '#ff5500'] is
@@ -580,7 +579,7 @@ def plot_flux(flux: ReactiveFlux, state_sizes=None, flux_scale=1.0, state_scale=
             string :
                 a Hex code for a single color used for all states
             array :
-                n values in [0,1] which will result in a grayscale plot
+                n values in [0,1] which are mapped to colors by `cmap`
             list :
                 of len = nstates, with a color for each state. The list can mix strings, RGB values and
                 hex codes, e.g. :py:obj:`state_colors` = ['g', 'red', [.23, .34, .35], '#ff5500'] is
@@ -603,6 +602,8 @@ def plot_flux(flux: ReactiveFlux, state_sizes=None, flux_scale=1.0, state_scale=
         specify the attribute of the flux object to plot.
     show_committor: boolean (default=True)
         Print the committor value on the x-axis.
+    cmap : matplotlib.colors.Colormap or str, default='coolwarm'
+        The colormap for numeric `state_colors` values.
     ax : matplotlib.axes.Axes, optional, default=None
         The axes to plot to. When set to None, `gca()` is used.
     textkwargs : optional argument for the text of the state and arrow labels.
