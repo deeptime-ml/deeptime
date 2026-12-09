@@ -29,8 +29,9 @@ class SamplerNonRev:
         from ....analysis import stationary_distribution
 
         self.update(N=N)
+        P = self.P.copy()
         if return_statdist:
-            pi = stationary_distribution(self.P)
-            return self.P, pi
+            pi = stationary_distribution(P)
+            return P, pi
         else:
-            return self.P
+            return P
