@@ -79,7 +79,7 @@ def bootstrap_counts_singletraj(dtraj, lagtime, n):
     if lagtime > L:
         raise ValueError(f'Cannot sample counts with lagtime {lagtime} from a trajectory with length {L}.')
     # sample
-    I = np.random.randint(0, L - lagtime - 1, size=n)
+    I = np.random.randint(0, L - lagtime, size=n)
     J = I + lagtime
 
     # return state pairs
