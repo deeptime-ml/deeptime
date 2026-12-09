@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 
-from deeptime.decomposition import vamp_score_cv, VAMP
+from deeptime.decomposition import vamp_score_cv, blocksplit_trajs, VAMP
 
 
 @pytest.mark.parametrize('dim', [1, 2, 3])
@@ -20,3 +20,9 @@ def test_score_cv_parallel_folds():
                         for n_jobs in (1, 2))
     assert len(np.unique(serial)) == 4
     np.testing.assert_allclose(parallel, serial)
+
+
+def test_blocksplit_trajs_multidimensional():
+    traj = np.zeros((15, 2))
+    for seed in range(50):
+        assert len(blocksplit_trajs([traj], blocksize=10, sliding=False, random_state=seed)) > 0

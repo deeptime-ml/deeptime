@@ -187,7 +187,7 @@ def blocksplit_trajs(trajs, blocksize=1, sliding=True, shift=None, random_state=
         if len(traj) <= blocksize:
             continue
         if shift is None:
-            s = random_state.randint(min(blocksize, traj.size - blocksize))
+            s = random_state.randint(min(blocksize, len(traj) - blocksize))
         else:
             s = shift
         if sliding:
