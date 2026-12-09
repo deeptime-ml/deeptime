@@ -119,3 +119,8 @@ def test_submodel_4_states():
     assert_(2 in msm_without_0.count_model.state_symbols)
     assert_(3 in msm_without_0.count_model.state_symbols)
     assert_(0 not in msm_without_0.count_model.state_symbols)
+
+
+def test_simulate_seed_fixes_start():
+    msm = MarkovStateModel(np.full((6, 6), 1 / 6))
+    assert len({tuple(msm.simulate(5, seed=1)) for _ in range(10)}) == 1
