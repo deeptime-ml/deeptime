@@ -61,13 +61,38 @@ def test_score(fixed_seed, method, mode):
         data_shifted = torch.from_numpy(data[tau:].astype(np.float64))
         score_value = vamp_score(data_instantaneous, data_shifted, method=f"VAMP{method}", mode=mode)
         score_value_ref = vamp_score_data(data_instantaneous.numpy(), data_shifted.numpy(), r=method)
-        if method == 'E':
-            # less precise due to svd implementation of torch
-            assert_almost_equal(score_value.numpy(), vamp_model.score(method), decimal=2)
-            assert_almost_equal(score_value.numpy(), score_value_ref, decimal=2)
-        else:
-            np.testing.assert_almost_equal(score_value.numpy(), vamp_model.score(method))
-            assert_almost_equal(score_value.numpy(), score_value_ref)
+        assert_almost_equal(score_value.numpy(), vamp_model.score(method))
+        assert_almost_equal(score_value.numpy(), score_value_ref)
+
+
+def nonreversible_process(n_steps):
+    step = np.array([[.9, -.4, 0.], [.2, .8, .3], [0., -.3, .6]])
+    traj = np.random.normal(size=(n_steps, 3))
+    for t in range(1, n_steps):
+        traj[t] += step @ traj[t - 1]
+    return traj
+
+
+@pytest.mark.parametrize('mode', ["trunc", "regularize", "clamp"])
+def test_vampe_nonreversible(fixed_seed, mode):
+    data = nonreversible_process(1000)
+    x = torch.from_numpy(data[:-1]).requires_grad_()
+    y = torch.from_numpy(data[1:]).requires_grad_()
+    score = vamp_score(x, y, method="VAMPE", mode=mode)
+    assert_almost_equal(score.item(), vamp_score_data(data[:-1], data[1:], r="E"))
+
+    # on the data the singular functions are estimated from, VAMP-E coincides with VAMP-2
+    grads = torch.autograd.grad(score, [x, y])
+    grads_ref = torch.autograd.grad(vamp_score(x, y, method="VAMP2", mode="trunc"), [x, y])
+    for grad, grad_ref in zip(grads, grads_ref):
+        np.testing.assert_allclose(grad.numpy(), grad_ref.numpy(), rtol=0, atol=1e-5 * grad_ref.abs().max().item())
+
+
+def test_vampe_gradient_degenerate_singular_values(fixed_seed):
+    # without time lag all singular values are 1 and the SVD is not differentiable
+    x = torch.randn(500, 4, dtype=torch.float64, requires_grad=True)
+    grad, = torch.autograd.grad(vamp_score(x, x.clone(), method="VAMPE"), x)
+    assert_(torch.isfinite(grad).all())
 
 
 @flaky(max_runs=3, min_passes=1)
