@@ -81,6 +81,15 @@ def test_empirical_vs_ground_truth_koopman_model():
     assert_almost_equal(bdc.msm.koopman_model.score(r=2), msm_ref.score(r=2), decimal=2)
 
 
+@pytest.mark.parametrize("r", [1, 2, "E"])
+def test_score_independent_of_test_set_size(r):
+    msm = MarkovStateModel([[.6, .3, 0., .1], [.1, .6, .3, 0.], [0., .1, .6, .3], [.3, 0., .1, .6]])
+    dtraj = msm.simulate(10000, start=0, seed=3)
+    est = MaximumLikelihoodMSM(reversible=False, lagtime=1).fit_fetch(dtraj)
+    assert_almost_equal(est.score([dtraj], r=r), est.score(r=r))
+    assert_almost_equal(est.score([dtraj, dtraj], r=r), est.score(r=r))
+
+
 def test_update_transition_matrix():
     msm = MarkovStateModel([[1., 0.], [0., 1.]])
     with assert_raises(ValueError):
