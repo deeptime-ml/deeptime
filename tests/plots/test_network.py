@@ -52,7 +52,33 @@ def test_network_invalid_args():
         network.state_colors = np.random.uniform(size=(3, 5))
     with assert_raises(ValueError):
         network.state_colors = np.random.uniform(size=(2, 4))
+    with assert_raises(ValueError):
+        network.state_colors = ['red', 'green']  # not enough colors
+    with assert_raises(ValueError):
+        network.state_colors = ['red', 'green', 'bogus']
     network.plot()
+
+
+@pytest.mark.parametrize("state_colors", [
+    ['mediumpurple', 'mediumseagreen', 'yellow'],
+    np.array(['mediumpurple', 'mediumseagreen', 'yellow']),
+    ['g', [.23, .34, .35], '#ff5500'],
+    [(.1, .2, .3), (.4, .5, .6), (.7, .8, .9)],
+], ids=['names', 'name array', 'mixed', 'rgb'])
+def test_state_colors_per_state(state_colors):
+    from matplotlib.colors import to_rgba
+    P = np.array([[0.8, 0.15, 0.05], [0.1, 0.8, 0.1], [0.05, 0.15, 0.8]])
+    network = Network(P, pos=np.random.uniform(size=(3, 2)), state_colors=state_colors)
+    np.testing.assert_allclose(network.state_colors, [to_rgba(c) for c in state_colors])
+
+    from deeptime.plots import plot_flux
+    plot_markov_model(P, state_colors=state_colors)
+    plot_flux(MarkovStateModel(P).reactive_flux([0], [2]), state_colors=state_colors)
+
+
+def test_state_colors_scalars_use_cmap():
+    network = Network(np.eye(3), pos=np.zeros((3, 2)), state_colors=[0., .5, 1.], cmap='coolwarm')
+    np.testing.assert_allclose(network.state_colors, plt.get_cmap('coolwarm')([0., .5, 1.]))
 
 
 def test_msm():
