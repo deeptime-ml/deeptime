@@ -220,16 +220,18 @@ def vamp_score(data: "torch.Tensor", data_lagged: "torch.Tensor", method='VAMP2'
         out = torch.pow(torch.norm(koopman, p='fro'), 2)
     elif method == 'VAMPE':
         c00, c0t, ctt = covariances(data, data_lagged, remove_mean=True)
-        c00_sqrt_inv = sym_inverse(c00, epsilon=epsilon, return_sqrt=True, mode=mode)
-        ctt_sqrt_inv = sym_inverse(ctt, epsilon=epsilon, return_sqrt=True, mode=mode)
-        koopman = multi_dot([c00_sqrt_inv, c0t, ctt_sqrt_inv]).t()
+        # the singular functions maximize the score for these covariances, so they carry no gradient
+        with torch.no_grad():
+            c00_sqrt_inv = sym_inverse(c00, epsilon=epsilon, return_sqrt=True, mode=mode)
+            ctt_sqrt_inv = sym_inverse(ctt, epsilon=epsilon, return_sqrt=True, mode=mode)
+            koopman = multi_dot([c00_sqrt_inv, c0t, ctt_sqrt_inv])
 
-        u, s, v = torch.svd(koopman)
-        mask = s > epsilon
+            u, s, v = torch.svd(koopman)
+            mask = s > epsilon
 
-        u = torch.mm(c00_sqrt_inv, u[:, mask])
-        v = torch.mm(ctt_sqrt_inv, v[:, mask])
-        s = s[mask]
+            u = torch.mm(c00_sqrt_inv, u[:, mask])
+            v = torch.mm(ctt_sqrt_inv, v[:, mask])
+            s = s[mask]
 
         u_t = u.t()
         v_t = v.t()
