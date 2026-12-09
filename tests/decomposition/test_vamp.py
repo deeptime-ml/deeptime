@@ -73,8 +73,16 @@ def test_scaling_only_affects_projection(estimator, scaling):
     scaled = estimator(lagtime=lag, scaling=scaling).fit(data).fetch_model()
     assert not np.allclose(scaled.transform(data), unscaled.transform(data))
 
-    np.testing.assert_allclose(scaled.singular_vectors_left, unscaled.singular_vectors_left)
-    np.testing.assert_allclose(scaled.singular_vectors_right, unscaled.singular_vectors_right)
+    # the coefficient matrices are those of the projection
+    np.testing.assert_allclose((data - scaled.mean_0) @ scaled.singular_vectors_left, scaled.transform(data))
+    np.testing.assert_array_equal(scaled.singular_vectors_left, scaled.instantaneous_coefficients)
+    np.testing.assert_array_equal(scaled.singular_vectors_right, scaled.timelagged_coefficients)
+    # the singular functions have unit variance whatever the scaling
+    U, V = scaled.unscaled_singular_vectors_left, scaled.unscaled_singular_vectors_right
+    np.testing.assert_allclose(U, unscaled.singular_vectors_left)
+    np.testing.assert_allclose(V, unscaled.singular_vectors_right)
+    np.testing.assert_allclose(U.T @ scaled.cov_00 @ U, np.eye(3), atol=1e-10)
+    np.testing.assert_allclose(V.T @ scaled.cov_tt @ V, np.eye(3), atol=1e-10)
     for r in (1, 2, "E"):
         np.testing.assert_allclose(scaled.score(r), unscaled.score(r))
     obs = np.eye(3)
@@ -105,8 +113,8 @@ def test_vampe_score_of_test_data(estimator, dim):
     if estimator is TICA:  # reversible estimate
         x, y = np.concatenate([x, y]), np.concatenate([y, x])
     # singular functions of the model on the test data, the first one is the constant function
-    f = np.column_stack([np.ones(len(x)), (x - model.cov.mean_0) @ model.singular_vectors_left[:, :dim]])
-    g = np.column_stack([np.ones(len(y)), (y - model.cov.mean_t) @ model.singular_vectors_right[:, :dim]])
+    f = np.column_stack([np.ones(len(x)), (x - model.cov.mean_0) @ model.unscaled_singular_vectors_left[:, :dim]])
+    g = np.column_stack([np.ones(len(y)), (y - model.cov.mean_t) @ model.unscaled_singular_vectors_right[:, :dim]])
     k = np.diag(np.concatenate([[1.], model.singular_values[:dim]]))
     reference = np.trace(2 * k @ f.T @ g - k @ f.T @ f @ k @ g.T @ g / len(x)) / len(x)
     np.testing.assert_allclose(model.score(r="E", test_model=test_model, dim=dim), reference)

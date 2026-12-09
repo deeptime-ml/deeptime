@@ -150,11 +150,11 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     Parameters
     ----------
     instantaneous_coefficients : (n, k) ndarray
-        The coefficient matrix :math:`U` of the left singular functions.
+        The coefficient matrix :math:`U` of the left singular functions, without scaling.
     singular_values : (k,) ndarray
         Singular values :math:`\sigma_i`.
     timelagged_coefficients : (n, k) ndarray
-        The coefficient matrix :math:`V` of the right singular functions.
+        The coefficient matrix :math:`V` of the right singular functions, without scaling.
     cov : CovarianceModel
         Covariances :math:`C_{00}`, :math:`C_{0t}`, and :math:`C_{tt}`.
     rank_0 : int
@@ -173,7 +173,9 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     timelagged_obs : Callable, optional, default=identity
         Transforms the future state :math:`x_{t+\tau}` to :math:`\chi_1(x_{t+\tau})`. Defaults to :math:`\chi_1(x) = x`.
     scaling_factors : (k,) ndarray, optional, default=None
-        Factors by which the singular functions are scaled in the projection.
+        Factors by which the singular functions are multiplied in the projection, see :attr:`scaling`. The given
+        coefficient matrices stay available as :attr:`unscaled_singular_vectors_left` and
+        :attr:`unscaled_singular_vectors_right`.
     """
 
     def __init__(self, instantaneous_coefficients, singular_values, timelagged_coefficients, cov,
@@ -184,8 +186,8 @@ class CovarianceKoopmanModel(TransferOperatorModel):
         if not singular_values.ndim == 1:
             assert is_diagonal_matrix(singular_values)
             singular_values = np.diag(singular_values)
-        self._singular_vectors_left = instantaneous_coefficients
-        self._singular_vectors_right = timelagged_coefficients
+        self._unscaled_singular_vectors_left = instantaneous_coefficients
+        self._unscaled_singular_vectors_right = timelagged_coefficients
         if scaling_factors is not None:
             instantaneous_coefficients = instantaneous_coefficients * scaling_factors
             timelagged_coefficients = timelagged_coefficients * scaling_factors
@@ -215,12 +217,16 @@ class CovarianceKoopmanModel(TransferOperatorModel):
 
     @property
     def instantaneous_coefficients(self) -> np.ndarray:
-        r""" Coefficient matrix :math:`U` of the projection, including the :attr:`scaling`. """
+        r""" Coefficient matrix of the projection of instantaneous data. These are the
+        :attr:`unscaled_singular_vectors_left` with each column multiplied by its scaling factor,
+        see :attr:`scaling`. """
         return self._instantaneous_coefficients
 
     @property
     def timelagged_coefficients(self) -> np.ndarray:
-        r""" Coefficient matrix :math:`V` of the projection, including the :attr:`scaling`. """
+        r""" Coefficient matrix of the projection of time-lagged data. These are the
+        :attr:`unscaled_singular_vectors_right` with each column multiplied by its scaling factor,
+        see :attr:`scaling`. """
         return self._timelagged_coefficients
 
     @property
@@ -231,14 +237,30 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     @property
     def singular_vectors_left(self) -> np.ndarray:
         """Transformation matrix that represents the linear map from mean-free feature space
-        to the space of left singular functions. Not affected by the :attr:`scaling`."""
-        return self._singular_vectors_left
+        to the space of left singular functions. Same as :attr:`instantaneous_coefficients`, it includes
+        the :attr:`scaling`."""
+        return self.instantaneous_coefficients
 
     @property
     def singular_vectors_right(self) -> np.ndarray:
         """Transformation matrix that represents the linear map from mean-free feature space
-        to the space of right singular functions. Not affected by the :attr:`scaling`."""
-        return self._singular_vectors_right
+        to the space of right singular functions. Same as :attr:`timelagged_coefficients`, it includes
+        the :attr:`scaling`."""
+        return self.timelagged_coefficients
+
+    @property
+    def unscaled_singular_vectors_left(self) -> np.ndarray:
+        r"""Coefficient matrix :math:`U` of the left singular functions with respect to the mean-free features,
+        one column per function. It does not depend on the :attr:`scaling`: the functions have unit variance,
+        :math:`U^\top C_{00} U = \mathrm{Id}`."""
+        return self._unscaled_singular_vectors_left
+
+    @property
+    def unscaled_singular_vectors_right(self) -> np.ndarray:
+        r"""Coefficient matrix :math:`V` of the right singular functions with respect to the mean-free features,
+        one column per function. It does not depend on the :attr:`scaling`: the functions have unit variance,
+        :math:`V^\top C_{tt} V = \mathrm{Id}`."""
+        return self._unscaled_singular_vectors_right
 
     @property
     def singular_values(self) -> np.ndarray:
@@ -578,8 +600,8 @@ class CovarianceKoopmanModel(TransferOperatorModel):
         dim = self.output_dimension
 
         S = np.diag(np.concatenate(([1.0], self.singular_values[0:dim])))
-        V = self.singular_vectors_right[:, 0:dim]
-        U = self.singular_vectors_left[:, 0:dim]
+        V = self.unscaled_singular_vectors_right[:, 0:dim]
+        U = self.unscaled_singular_vectors_left[:, 0:dim]
         m_0 = self.mean_0
         m_t = self.mean_t
 
@@ -683,7 +705,8 @@ class CovarianceKoopmanModel(TransferOperatorModel):
             feature and a column for each component.
         """
         feature_sigma = np.sqrt(np.diag(self.cov_00))
-        return np.dot(self.cov_00, self.singular_vectors_left[:, : self.output_dimension]) / feature_sigma[:, None]
+        U = self.unscaled_singular_vectors_left[:, : self.output_dimension]
+        return np.dot(self.cov_00, U) / feature_sigma[:, None]
 
     def ck_test(self, models, test_model=None, include_lag0=True, n_observables=None,
                 observables='phi', statistics='psi', progress=None):

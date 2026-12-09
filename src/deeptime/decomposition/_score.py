@@ -97,8 +97,8 @@ def vamp_score(koopman_model, r: Union[float, str],
     else:
         sort_ix = np.arange(koopman_model.singular_values.shape[0])[:dim]  # already sorted
 
-    U = koopman_model.singular_vectors_left[:, sort_ix]
-    V = koopman_model.singular_vectors_right[:, sort_ix]
+    U = koopman_model.unscaled_singular_vectors_left[:, sort_ix]
+    V = koopman_model.unscaled_singular_vectors_right[:, sort_ix]
 
     if r == 'e':
         K = np.diag(koopman_model.singular_values[sort_ix])
