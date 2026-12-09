@@ -9,6 +9,8 @@ import pytest
 from deeptime.clustering import KMeans
 from deeptime.data import ellipsoids
 from deeptime.decomposition import VAMP
+from deeptime.markov import TransitionCountModel
+from deeptime.markov.msm import MarkovStateModel
 from deeptime.plots.chapman_kolmogorov import plot_ck_test
 from tests.testing_utilities import estimate_markov_model
 
@@ -47,3 +49,11 @@ def test_sanity_vamp(fractional):
             plot_ck_test(models[0].ck_test(models))
     else:
         plot_ck_test(models[0].ck_test(models))
+
+
+def test_legend_labels():
+    P = np.array([[.9, .1, 0.], [.05, .9, .05], [0., .1, .9]])
+    m1, m2 = (MarkovStateModel(T, count_model=TransitionCountModel(T, lagtime=lag)) for lag, T in [(1, P), (2, P @ P)])
+    legend = plot_ck_test(m1.ck_test([m1, m2], n_metastable_sets=2)).figure.legends[0]
+    linestyles = {text.get_text(): line.get_linestyle() for text, line in zip(legend.get_texts(), legend.get_lines())}
+    assert linestyles == {'estimate': '-', 'predict': '--'}
