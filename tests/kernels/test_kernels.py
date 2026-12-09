@@ -36,3 +36,21 @@ def test_consistency(data, kernel):
     for i in range(50):
         for j in range(30):
             assert_almost_equal(xy_gram[i, j], kernel(data[0][i], data[1][j]), decimal=5)
+
+
+class _CallOnlyKernel(dt.kernels.Kernel):
+    def _evaluate(self, x, y):
+        return np.exp(-np.linalg.norm(x - y))
+
+
+@pytest.mark.parametrize("kernel", [
+    _CallOnlyKernel(),  # uses the generic Kernel.apply
+    GaussianKernel(1.) * LaplacianKernel(1.),  # product kernel
+], ids=lambda k: type(k).__name__)
+def test_integer_data(kernel):
+    data = np.array([[0, 0], [1, 0], [0, 2]])
+    gram = kernel.gram(data)
+    assert np.issubdtype(gram.dtype, np.floating)
+    for i in range(3):
+        for j in range(3):
+            assert_almost_equal(gram[i, j], kernel(data[i], data[j]))
