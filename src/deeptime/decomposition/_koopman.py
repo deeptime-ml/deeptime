@@ -415,23 +415,23 @@ class CovarianceKoopmanModel(TransferOperatorModel):
         return CovarianceKoopmanModel._cumvar(self.singular_values)
 
     @cached_property
-    def _instantaneous_whitening_backwards(self):
-        inv = np.linalg.pinv(self._whitening_instantaneous.sqrt_inv_cov)
-        mean = self._whitening_instantaneous.mean
+    def _timelagged_whitening_backwards(self):
+        inv = np.linalg.pinv(self._whitening_timelagged.sqrt_inv_cov)
+        mean = self._whitening_timelagged.mean
         if mean is None:
             mean = 0
         return lambda x: x @ inv + mean
 
     def propagate(self, trajectory: np.ndarray, components: Optional[Union[int, List[int]]] = None) -> np.ndarray:
         r""" Applies the forward transform to the trajectory in non-transformed space. Given the Koopman operator
-        :math:`\Sigma`, transformations  :math:`V^\top - \mu_t` and :math:`U^\top -\mu_0` for
+        :math:`\Sigma`, transformations  :math:`U^\top - \mu_0` and :math:`V^\top -\mu_t` for
         bases :math:`f` and :math:`g`, respectively, this is achieved by transforming each frame :math:`X_t` with
 
         .. math::
             \hat{X}_{t+\tau} = (V^\top)^{-1} \Sigma U^\top (X_t - \mu_0) + \mu_t.
 
-        If the model stems from a :class:`VAMP <deeptime.decomposition.VAMP>` estimator, :math:`V` are the left
-        singular vectors, :math:`\Sigma` the singular values, and :math:`U` the right singular vectors.
+        If the model stems from a :class:`VAMP <deeptime.decomposition.VAMP>` estimator, :math:`U` are the left
+        singular vectors, :math:`\Sigma` the singular values, and :math:`V` the right singular vectors.
 
         Parameters
         ----------
@@ -458,7 +458,7 @@ class CovarianceKoopmanModel(TransferOperatorModel):
             operator = self.operator
         out = self.instantaneous_obs(trajectory)  # (T, N) -> (T, n) project into whitened space
         out = out @ operator  # (T, n) -> (T, n) propagation in whitened space
-        out = self._instantaneous_whitening_backwards(out)  # (T, n) -> (T, N) back into original space
+        out = self._timelagged_whitening_backwards(out)  # (T, n) -> (T, N) back into original space
         return out
 
     def score(self, r: Union[float, str], test_model=None, epsilon=1e-6, dim=None):

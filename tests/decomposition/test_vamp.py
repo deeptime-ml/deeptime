@@ -60,6 +60,16 @@ def test_propagate(components):
         np.testing.assert_array_almost_equal(fwd, data @ K)
 
 
+@pytest.mark.parametrize("scaling", [None, "kinetic_map"])
+def test_propagate_predicts_timelagged_data(scaling):
+    random_state = np.random.RandomState(7)
+    step, shift = np.array([[.9, -.4, 0.], [.2, .8, .3], [0., -.3, .6]]), np.array([1., -2., .5])
+    x = random_state.normal(size=(500, 3)) * [2., 1., .5] + [1., 0., -1.]
+    y = x @ step.T + shift  # neither reversible nor stationary
+    model = VAMP(lagtime=1, scaling=scaling).fit_from_timeseries((x, y)).fetch_model()
+    np.testing.assert_allclose(model.propagate(x), y, atol=1e-8)
+
+
 @pytest.mark.parametrize("estimator,scaling", [(VAMP, "kinetic_map"), (TICA, "kinetic_map"), (TICA, "commute_map")],
                          ids=lambda x: x if isinstance(x, str) else x.__name__)
 def test_scaling_only_affects_projection(estimator, scaling):
