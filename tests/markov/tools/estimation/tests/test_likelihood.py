@@ -35,6 +35,12 @@ class TestTransitionMatrix(unittest.TestCase):
         assert_allclose(log, np.log(0.8 * 0.2 ** 3 * 0.9 ** 3 * 0.1))
 
 
+def test_counts_on_impossible_transition():
+    C = np.array([[3., 1.], [1., 3.]])
+    T = np.array([[1., 0.], [.25, .75]])
+    assert log_likelihood(C, T) == -np.inf
+
+
 @pytest.mark.parametrize("sparse_fmt", [scipy.sparse.csr_matrix, scipy.sparse.csr_array, scipy.sparse.coo_array])
 @pytest.mark.parametrize("sparse_arg", ["C", "T"])
 def test_mixed_dense_sparse(sparse_fmt, sparse_arg):
