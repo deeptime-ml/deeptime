@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from deeptime.markov.hmm import HiddenMarkovModel
 
@@ -30,3 +30,12 @@ def test_relaxation_obs(hmm):
     p0 = np.array([.5, .5, 0., 0.])
     relaxation = hmm.relaxation_obs(p0, a, maxtime=10)[1]
     assert_allclose(relaxation[1:], [hmm.propagate(p0, k) @ a for k in range(1, len(relaxation))])
+
+
+def test_submodel_relabels_hidden_states(hmm):
+    gammas = [np.array([[.2, .5, .3], [.6, .2, .2], [0., 0., 1.]])]
+    hmm = HiddenMarkovModel(hmm.transition_model, hmm.output_model, state_probabilities=gammas,
+                            hidden_state_trajectories=[np.array([0, 1, 2, 2, 1, 0])])
+    sub = hmm.submodel(states=np.array([2, 1]))
+    assert_array_equal(sub.hidden_state_trajectories[0], [-1, 1, 0, 0, 1, -1])
+    assert_allclose(sub.state_probabilities[0], [[.375, .625], [.5, .5], [1., 0.]])
