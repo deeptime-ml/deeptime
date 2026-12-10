@@ -328,3 +328,15 @@ class TestBMSM(unittest.TestCase):
         # test consistency
         assert np.all(L <= mean)
         assert np.all(R >= mean)
+
+
+def test_fit_counts_forwards_arguments():
+    dtraj = MarkovStateModel([[.8, .15, .05], [.1, .6, .3], [.3, .1, .6]]).simulate(5000, start=0, seed=1)
+    counts = TransitionCountEstimator(1, 'sliding').fit(dtraj).fetch_model()
+    with np.testing.assert_raises(ValueError):
+        BayesianMSM(n_samples=5).fit(counts)
+    calls = []
+    posterior = BayesianMSM(n_samples=5).fit(counts, callback=lambda: calls.append(1),
+                                             ignore_counting_mode=True).fetch_model()
+    assert len(posterior.samples) == 5
+    assert len(calls) > 0

@@ -35,7 +35,7 @@ def prior_neighbor(C, alpha=0.001):
     col = C_sym.col
 
     data_B = alpha * np.ones_like(data)
-    B = coo_matrix((data_B, (row, col)))
+    B = coo_matrix((data_B, (row, col)), shape=C.shape)
     return B
 
 

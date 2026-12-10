@@ -99,3 +99,9 @@ class TestPriorSparse(unittest.TestCase):
         with warnings.catch_warnings(record=True) as w:
             Bn = prior_rev(self.C, alpha=self.alpha)
             assert_allclose(Bn, self.alpha * self.B_rev)
+
+
+def test_prior_neighbor_keeps_shape():
+    C = np.array([[2, 1, 0], [1, 2, 0], [0, 0, 0]])
+    for counts in (C, csr_matrix(C)):
+        assert prior_neighbor(counts).shape == (3, 3)

@@ -84,8 +84,8 @@ class CKTestGrid:
                 predlabel += '     conf. {:3.1f}%'.format(100.0*conf)
             handles.append(self._lest_handles[ix])
             handles.append(self._lpred_handles[ix])
-            labels.append(predlabel)
             labels.append(estlabel)
+            labels.append(predlabel)
         self.figure.legend(handles, labels, loc='upper center', ncol=2, frameon=False)
 
     @property

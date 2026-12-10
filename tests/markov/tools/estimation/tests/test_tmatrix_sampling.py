@@ -129,3 +129,12 @@ class TestAnalyticalDistribution(unittest.TestCase):
         P_sampled = 1.0 * H / self.N
         P_analytical = self.probabilities_revpi(self.xedges)
         self.assertTrue(np.all(np.abs(P_sampled - P_analytical) < 0.02))
+
+
+def test_nonreversible_samples_are_independent_arrays():
+    sampler = tmatrix_sampler(np.array([[40., 5., 3.], [4., 30., 6.], [2., 7., 50.]]))
+    first = sampler.sample()
+    snapshot = first.copy()
+    second = sampler.sample()
+    np.testing.assert_array_equal(first, snapshot)
+    assert not np.allclose(first, second)

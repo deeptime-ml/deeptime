@@ -198,3 +198,10 @@ def test_relaxation(fingerprints_data):
     relax = np.dot(ev_t[:, 0:k], relax_amp)
     relaxn = relaxation(T, p0, obs, k=k, times=times)
     assert_allclose(relaxn, relax)
+
+
+def test_unsorted_times():
+    P = np.array([[.7, .2, .1, 0.], [.2, .5, .2, .1], [.1, .2, .6, .1], [0., .2, .2, .6]])
+    obs, p0, times = np.array([1., 0., 0., 0.]), np.array([0., 0., 0., 1.]), [3, 1, 2]
+    assert_allclose(correlation(P, obs, times=times), [correlation(P, obs, times=[t])[0] for t in times])
+    assert_allclose(relaxation(P, p0, obs, times=times), [relaxation(P, p0, obs, times=[t])[0] for t in times])

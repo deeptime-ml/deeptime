@@ -268,7 +268,7 @@ def correlation_matvec(P, obs1, obs2=None, times=(1,)):
         correlations[i + 1] = np.dot(obs1mu, obs2_t)
 
     """Cast back to original order of time points"""
-    correlations = correlations[ind]
+    correlations = correlations[np.argsort(ind)]
 
     return correlations
 
@@ -406,7 +406,7 @@ def relaxation_matvec(P, p0, obs, times=(1,)):
         relaxations[i + 1] = np.dot(p0, obs_t)
 
     """Cast back to original order of time points"""
-    relaxations = relaxations[ind]
+    relaxations = relaxations[np.argsort(ind)]
 
     return relaxations
 

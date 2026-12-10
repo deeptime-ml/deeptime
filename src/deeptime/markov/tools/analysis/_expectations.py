@@ -229,10 +229,9 @@ def ec_geometric_series(p0, T, n):
     else:
         R, D, L = rdl_decomposition(T)
         w = np.diagonal(D)
-        L = np.transpose(L)
 
         D_sum = np.diag(geometric_series(w, n - 1))
-        T_sum = np.dot(np.dot(R, D_sum), np.conjugate(np.transpose(L)))
+        T_sum = np.dot(np.dot(R, D_sum), L)
         p_sum = np.dot(p0, T_sum)
         EC = p_sum[:, np.newaxis] * T
         """Truncate imginary part - which is zero, but we want real

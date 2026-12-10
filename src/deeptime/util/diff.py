@@ -78,7 +78,7 @@ def finite_difference_operator_midpoints(xs, k=1, window_radius=2):
     """
     n_nodes = len(xs)
     entries_per_row = 2 * window_radius + 1
-    data = _np.empty(shape=(entries_per_row * (n_nodes-1),), dtype=xs.dtype)
+    data = _np.empty(shape=(entries_per_row * (n_nodes-1),), dtype=_np.result_type(xs.dtype, _np.float32))
     if n_nodes < entries_per_row:
         raise ValueError(f"the sequence needs to have at least length 2*radius+1 but has length={n_nodes}.")
     if n_nodes < 2:

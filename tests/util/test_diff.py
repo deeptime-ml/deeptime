@@ -112,3 +112,9 @@ def test_finite_difference_errors():
         diff.finite_difference_operator_midpoints(np.linspace(0., 1., 4), window_radius=2)
     with pytest.raises(ValueError, match='at least two nodes'):
         diff.finite_difference_operator_midpoints(np.zeros(1), window_radius=0)
+
+
+def test_finite_difference_operator_midpoints_integer_grid():
+    xs = np.arange(6)
+    operator = diff.finite_difference_operator_midpoints(xs, k=1, window_radius=2)
+    assert_array_almost_equal(operator @ xs ** 2., [1, 3, 5, 7, 9])

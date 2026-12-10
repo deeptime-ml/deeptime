@@ -2,6 +2,8 @@ import numpy as _np
 from scipy.sparse import csr_matrix, lil_matrix, issparse
 
 from deeptime.util.sparse import remove_negative_entries
+# importing the submodule on first use would replace the function of the same name in the package
+from .pathways import pathways as _pathways
 
 __docformat__ = "restructuredtext en"
 __author__ = "Benjamin Trendelkamp-Schroer, Martin Scherer, Moritz Hoffmann, Frank Noe"
@@ -440,7 +442,6 @@ def pathways(F, A, B, fraction=1.0, maxiter=1000):
         Multiscale Model Simul 7: 1192-1219 (2009)
 
     """
-    from .pathways import pathways as impl
     if issparse(F):
-        return impl(F, A, B, fraction=fraction, maxiter=maxiter)
-    return impl(csr_matrix(F), A, B, fraction=fraction, maxiter=maxiter)
+        return _pathways(F, A, B, fraction=fraction, maxiter=maxiter)
+    return _pathways(csr_matrix(F), A, B, fraction=fraction, maxiter=maxiter)
