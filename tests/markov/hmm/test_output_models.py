@@ -133,6 +133,23 @@ class TestGaussian(unittest.TestCase):
         np.testing.assert_array_almost_equal(m.means, means, decimal=2)
         np.testing.assert_array_almost_equal(m.sigmas, sigmas, decimal=2)
 
+    def test_sample_integer_parameters(self):
+        obs_per_state = [np.random.normal(mean, .5, size=(100,)) for mean in (-1., 0., 1.)]
+        m_int = GaussianOutputModel(3, means=np.array([-1, 0, 1]), sigmas=np.array([1, 1, 2]))
+        m_float = GaussianOutputModel(3, means=np.array([-1., 0., 1.]), sigmas=np.array([1., 1., 2.]))
+        np.random.seed(42)
+        m_int.sample(obs_per_state)
+        np.random.seed(42)
+        m_float.sample(obs_per_state)
+        np.testing.assert_array_equal(m_int.means, m_float.means)
+        np.testing.assert_array_equal(m_int.sigmas, m_float.sigmas)
+
+    def test_float32_parameters_are_kept(self):
+        m = GaussianOutputModel(3, means=np.array([-1., 0., 1.], dtype=np.float32),
+                                sigmas=np.array([.5, .2, .1], dtype=np.float32))
+        np.testing.assert_equal(m.means.dtype, np.float32)
+        np.testing.assert_equal(m.sigmas.dtype, np.float32)
+
     @flaky(max_runs=3, min_passes=1)
     def test_fit(self):
         expected_means = np.array([-55., 0., 7.])
