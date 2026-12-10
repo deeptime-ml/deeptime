@@ -760,7 +760,7 @@ class HiddenMarkovModel(Model):
         --------
         deeptime.markov.msm.MarkovStateModel.relaxation
         """
-        p0 = self._project_to_hidden(p0, ndim=1)
+        p0 = np.dot(p0, self.metastable_memberships)  # distributions map to hidden space by Bayesian inversion
         a = self._project_to_hidden(a, ndim=1)
         return self.transition_model.relaxation(p0, a, maxtime=maxtime, k=k, ncv=ncv)
 
@@ -772,7 +772,7 @@ class HiddenMarkovModel(Model):
         --------
         deeptime.markov.msm.MarkovStateModel.fingerprint_relaxation
         """
-        p0 = self._project_to_hidden(p0, ndim=1)
+        p0 = np.dot(p0, self.metastable_memberships)  # distributions map to hidden space by Bayesian inversion
         a = self._project_to_hidden(a, ndim=1)
         return self.transition_model.fingerprint_relaxation(p0, a, k=k, ncv=ncv)
 
@@ -805,7 +805,7 @@ class HiddenMarkovModel(Model):
         if k == 0:  # simply return p0 normalized
             return p0 / p0.sum()
 
-        p0 = self._project_to_hidden(p0)
+        p0 = np.dot(p0, self.metastable_memberships)  # distributions map to hidden space by Bayesian inversion
 
         ev_right = self.transition_model.eigenvectors_right(self.n_hidden_states)
         ev_left = self.transition_model.eigenvectors_left(self.n_hidden_states)
