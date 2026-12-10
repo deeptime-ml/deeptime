@@ -31,6 +31,11 @@ class TestDiscreteStateManagerIdentityMap(unittest.TestCase):
         assert_array_equal(self.dsm.states_to_symbols(self.states), self.state_symbols)
         assert_array_equal(self.dsm.symbols_to_states(self.state_symbols), self.states)
 
+    def test_mappings_reordered(self):
+        dsm = DiscreteStatesManager(self.state_symbols[::-1], self.n_states_full)
+        assert_(dsm.is_full)
+        assert_array_equal(dsm.project(self.dtraj), 1 - self.dtraj)
+
     def test_subselect(self):
         new_dsm = self.dsm.subselect_states(np.array([0]))
         assert_equal(len(new_dsm), 1)

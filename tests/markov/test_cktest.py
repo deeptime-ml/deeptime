@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 import deeptime as dt
 from flaky import flaky
 from numpy.testing import assert_allclose, assert_equal, assert_raises
@@ -69,6 +70,29 @@ def test_cktest_integer_lag_multiples(bayesian):
     cktest = models[0].ck_test(models=models, n_metastable_sets=2, err_est=bayesian)
     assert np.isrealobj(cktest.predictions)
     assert all(np.isrealobj(s) for s in cktest.predictions_samples)
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_cktest_model_with_states_unknown_to_test_model(sparse):
+    X = np.random.default_rng(4).uniform(size=(9, 9)) * 0.02 + np.kron(np.eye(3), np.ones((3, 3)))
+    X += X.T
+    P = X / X.sum(1, keepdims=True)
+
+    def msm(transition_matrix, lag, symbols):
+        counts = dt.markov.TransitionCountModel(np.ones((len(symbols),) * 2), lagtime=lag, state_symbols=symbols,
+                                                count_matrix_full=np.ones((9, 9)))
+        transition_matrix = transition_matrix / transition_matrix.sum(1, keepdims=True)
+        return dt.markov.msm.MarkovStateModel(csr_matrix(transition_matrix) if sparse else transition_matrix,
+                                              count_model=counts)
+
+    test_model = msm(P[1:, 1:], 1, np.arange(1, 9))
+    P2 = np.linalg.matrix_power(P, 2)
+    cktest = test_model.ck_test([msm(P2, 2, np.arange(9))], n_metastable_sets=3, include_lag0=False)
+    memberships = test_model.pcca(3).memberships
+    p0 = memberships * test_model.stationary_distribution[:, None]
+    p0 /= p0.sum(axis=0)
+    expected = p0.T @ (P2[1:, 1:] / P2[1:, 1:].sum(1, keepdims=True)) @ memberships
+    assert_allclose(cktest.estimates[0], expected)
 
 
 @pytest.mark.parametrize("bayesian", [False, True])

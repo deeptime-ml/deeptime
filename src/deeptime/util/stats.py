@@ -193,7 +193,11 @@ def evaluate_samples(samples: Iterable[Any], quantity: str, delimiter: str = '/'
     if quantity is not None:
         samples = [call_member(s, quantity, *args, **kwargs) for s in samples]
     try:
-        samples = np.asarray(samples, dtype=float)
+        values = np.asarray(samples)
+        if np.iscomplexobj(values) and np.any(values.imag):
+            samples = np.asarray(values, dtype=complex)
+        else:
+            samples = np.asarray(samples, dtype=float)
     except (ValueError, TypeError):
         pass
     return samples
@@ -212,7 +216,7 @@ class QuantityStatistics:
 
     @property
     def R(self):
-        r"""Element-wise upper bounds.
+        r"""Element-wise upper bounds. For complex samples, real and imaginary parts are bounded separately.
 
         :type: ndarray
         """
@@ -220,7 +224,7 @@ class QuantityStatistics:
 
     @property
     def L(self):
-        r""" Element-wise lower bounds.
+        r""" Element-wise lower bounds. For complex samples, real and imaginary parts are bounded separately.
 
         :type: ndarray
         """
@@ -283,7 +287,12 @@ class QuantityStatistics:
             self.samples = np.empty(0)
         self._mean = samples.mean(axis=0)
         self._std = samples.std(axis=0)
-        self._L, self._R = confidence_interval(samples, conf=confidence)
+        if np.iscomplexobj(samples):
+            (l_real, r_real), (l_imag, r_imag) = (confidence_interval(part, conf=confidence)
+                                                  for part in (samples.real, samples.imag))
+            self._L, self._R = l_real + 1j * l_imag, r_real + 1j * r_imag
+        else:
+            self._L, self._R = confidence_interval(samples, conf=confidence)
 
     def __str__(self):
         return "QuantityStatistics(mean={}, std={})".format(self.mean, self.std)

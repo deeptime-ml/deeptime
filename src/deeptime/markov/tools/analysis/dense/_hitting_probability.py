@@ -42,7 +42,7 @@ def hitting_probability(P, target):
     # fill up full solution with 0's for stable states and 1's for target
     xfull = np.ones((n))
     xfull[origin] = x
-    xfull[target] = 1
     xfull[stable] = 0
+    xfull[target] = 1
 
     return xfull

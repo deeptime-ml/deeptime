@@ -297,7 +297,10 @@ class MarkovStateModel(Model):
         if count_model is not None:
             count_model = count_model.submodel(states)
         transition_matrix = submatrix(self.transition_matrix, states)
-        transition_matrix /= transition_matrix.sum(axis=1)[:, None]
+        if issparse(transition_matrix):
+            transition_matrix = transition_matrix.multiply(1. / transition_matrix.sum(axis=1).reshape(-1, 1))
+        else:
+            transition_matrix /= transition_matrix.sum(axis=1)[:, None]
         # set stationary distribution to None, gets recomputed in the constructor
         return MarkovStateModel(transition_matrix, stationary_distribution=None,
                                 reversible=self.reversible, n_eigenvalues=min(self.n_eigenvalues, len(states)),
@@ -611,7 +614,10 @@ class MarkovStateModel(Model):
             raise ValueError('Chosen set contains states that are not included in the active set.')
 
     def mfpt(self, A, B):
-        """Mean first passage times from set A to set B, in units of the input trajectory time step.
+        """Mean first passage times from set A to set B, in units of the input trajectory time step, i.e., the
+        mean first passage time in steps of the transition matrix multiplied by :attr:`lagtime`. In contrast, the
+        flux returned by :meth:`reactive_flux` has its mean first passage time in units of the lag time and its
+        rate per lag time.
 
         Parameters
         ----------
@@ -999,7 +1005,8 @@ class MarkovStateModel(Model):
         tptobj : ReactiveFlux
             An object containing the reactive A->B flux network
             and several additional quantities, such as the stationary probability,
-            committors and set definitions.
+            committors and set definitions. Its mean first passage time is in units of the lag time and
+            its rate is per lag time, i.e., unlike :meth:`mfpt` they are not scaled by :attr:`lagtime`.
 
         See also
         --------
@@ -1280,10 +1287,9 @@ class MarkovStateModel(Model):
                 .fit(dtrajs).fetch_model()
 
             # map to present active set
-            common_symbols = set(self.count_model.state_symbols).intersection(cm.state_symbols)
-            common_states = self.count_model.symbols_to_states(common_symbols)
+            _, common_states, common_states_cm = np.intersect1d(self.count_model.state_symbols, cm.state_symbols,
+                                                                return_indices=True)
             c0t_test = np.zeros((self.n_states, self.n_states), dtype=self.transition_matrix.dtype)
-            common_states_cm = cm.symbols_to_states(common_symbols)
             # only set counts for common states
             c0t_test[np.ix_(common_states, common_states)] = cm.count_matrix[np.ix_(common_states_cm, common_states_cm)]
             # VAMP-E is not invariant under scaling of the covariances, use the same normalization as the model

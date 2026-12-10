@@ -144,7 +144,7 @@ class DiscreteStatesManager:
             Curated discretized trajectories so that unconsidered symbols are mapped to -1.
         """
 
-        if self.is_full:
+        if self.is_full and np.array_equal(self.state_symbols, self.states):
             # no-op
             return dtrajs
         else:

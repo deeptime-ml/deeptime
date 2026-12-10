@@ -1016,6 +1016,8 @@ def log_likelihood(C, T):
         # will be converted to ndarrays.
         C = C.toarray() if issparse(C) else np.asarray(C)
         T = T.toarray() if issparse(T) else np.asarray(T)
+        if np.any(C[T == 0] > 0):
+            return np.float64(-np.inf)
         # computation is still efficient, because we only use terms
         # for nonzero elements of T
         nz = np.nonzero(T)

@@ -182,6 +182,13 @@ class TestReactiveFluxFunctions(unittest.TestCase):
         tpt = msm.reactive_flux([0], [1])
         np.testing.assert_equal(msm.lagtime, 5)
 
+    def test_rate_and_mfpt_in_lag_steps(self):
+        msm = MarkovStateModel(self.P.transition_matrix, lagtime=4)
+        tpt = msm.reactive_flux(self.A, self.B)
+        assert_allclose(tpt.mfpt, self.tpt1.mfpt)
+        assert_allclose(tpt.rate, 1. / tpt.mfpt)
+        assert_allclose(msm.mfpt(self.A, self.B), msm.lagtime * tpt.mfpt)
+
     def test_coarse_grain(self):
         tpt_sets, cg_flux = self.tpt2.coarse_grain(self.coarsesets2)
         self.assertEqual(tpt_sets, self.ref2_tpt_sets)

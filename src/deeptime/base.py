@@ -232,7 +232,8 @@ class BayesianModel(Model):
         Returns
         -------
         result : list of any or ndarray
-            A list of the quantity evaluated on each of the samples. If can be converted to float ndarray then ndarray.
+            A list of the quantity evaluated on each of the samples. If can be converted to float or complex ndarray
+            then ndarray.
         """
         from deeptime.util.stats import evaluate_samples as _eval
         return _eval(self.samples, quantity=quantity, delimiter=delimiter, *args, **kwargs)
