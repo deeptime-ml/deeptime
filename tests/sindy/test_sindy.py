@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_equal, assert_, assert_raises
 from scipy.integrate import odeint
+from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import PolynomialFeatures
 
 import deeptime as dt
@@ -68,6 +69,21 @@ def test_n_output_features(data_lorenz):
 def test_removed_args_error():
     with assert_raises(RuntimeError):
         STLSQ(normalize=True)
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+def test_stlsq_single_target(fit_intercept):
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(100, 3))
+    y = 2. * x[:, 0] - 3. * x[:, 2] + (1.5 if fit_intercept else 0.)
+    optimizer = STLSQ(threshold=0.1, alpha=0., fit_intercept=fit_intercept).fit(x, y)
+    column = STLSQ(threshold=0.1, alpha=0., fit_intercept=fit_intercept).fit(x, y[:, np.newaxis])
+    reference = LinearRegression(fit_intercept=fit_intercept).fit(x, y)
+    assert_equal(optimizer.coef_.shape, reference.coef_.shape)
+    assert_equal(np.shape(optimizer.intercept_), np.shape(reference.intercept_))
+    np.testing.assert_allclose(optimizer.coef_, column.coef_[0])
+    np.testing.assert_allclose(optimizer.coef_, [2., 0., -3.], atol=1e-10)
+    np.testing.assert_allclose(optimizer.predict(x), reference.predict(x), atol=1e-10)
 
 
 def test_score(data_lorenz):

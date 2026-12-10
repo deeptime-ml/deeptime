@@ -438,6 +438,9 @@ class STLSQ(LinearRegression):
         """
         # Do some preprocessing before fitting
         x_, y = check_X_y(x_, y, accept_sparse=[], y_numeric=True, multi_output=True)
+        single_target = y.ndim == 1
+        if single_target:
+            y = y[:, np.newaxis]
 
         x = x_.copy() if self.copy_X else x_
         if self.fit_intercept:
@@ -447,7 +450,7 @@ class STLSQ(LinearRegression):
             y = y - y_offset
         else:
             X_offset = np.zeros(x.shape[1], dtype=x.dtype)
-            y_offset = np.zeros(y.shape[1], dtype=y.dtype) if y.ndim > 1 else np.float64(0.)
+            y_offset = np.zeros(y.shape[1], dtype=y.dtype)
         X_scale = np.ones(x.shape[1], dtype=x.dtype)
 
         self.iters = 0
@@ -457,6 +460,9 @@ class STLSQ(LinearRegression):
 
         self._reduce(x, y)
         self.ind_ = np.abs(self.coef_) > 1e-14
+        if single_target:
+            # 1-D targets get 1-D coefficients and a scalar intercept, as in LinearRegression
+            self.coef_, self.ind_, y_offset = self.coef_[0], self.ind_[0], y_offset[0]
 
         self._set_intercept(X_offset, y_offset, X_scale)
         return self
