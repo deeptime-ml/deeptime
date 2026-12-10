@@ -244,6 +244,25 @@ def test_basic_oom_properties(oom_msm_scenario):
         np.testing.assert_equal(model.count_model.selected_count_fraction, oom_msm_scenario.active_count_frac)
 
 
+def test_reduced_active_set_symbols(monkeypatch):
+    rng = np.random.default_rng(1)
+    P = rng.uniform(size=(6, 6)) ** 4 + np.diag(rng.uniform(2, 5, 6))
+    P[:, 5] *= 0.02
+    P /= P.sum(1, keepdims=True)
+    dtraj = MarkovStateModel(P).simulate(133, start=0, seed=1)
+    symbols = np.array([1, 3, 4, 6, 8, 9])
+    # with only the second singular value the rarely visited states drop out of the active set
+    monkeypatch.setattr("deeptime.markov.msm._koopman_reweighted_msm_impl.rank_decision",
+                        lambda smean, sdev, tol: np.arange(len(smean)) == 1)
+    models = []
+    for d in (dtraj, symbols[dtraj]):
+        with pytest.warns(UserWarning, match="reduction of the active set"):
+            models.append(OOMReweightedMSM(lagtime=1, nbs=20).fit_fetch(d))
+    np.testing.assert_equal(models[0].count_model.state_symbols, [0, 1, 2, 3])
+    np.testing.assert_equal(models[1].count_model.state_symbols, [1, 3, 4, 6])
+    np.testing.assert_allclose(models[1].transition_matrix, models[0].transition_matrix)
+
+
 # ---------------------------------
 # EIGENVALUES, EIGENVECTORS
 # ---------------------------------

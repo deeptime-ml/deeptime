@@ -252,7 +252,7 @@ class OOMReweightedMSM(_MSMBaseEstimator):
         # Update active set and derived quantities:
         if lcc_new.size < count_model.n_states:
             assert isinstance(count_model, TransitionCountModel)
-            count_model = count_model.submodel(count_model.symbols_to_states(lcc_new))
+            count_model = count_model.submodel(lcc_new)
             warnings.warn("Caution: Re-estimation of count matrix resulted in reduction of the active set.")
 
         self._model = KoopmanReweightedMSM(
