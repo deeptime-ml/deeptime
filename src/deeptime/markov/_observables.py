@@ -45,7 +45,7 @@ class MembershipsObservable(Observable):
         self.P0 = P0
 
         # map from the full set (here defined by the largest state index in active set) to active
-        self._full2active = np.zeros(np.max(symbols_full) + 1, dtype=int)
+        self._full2active = np.full(np.max(symbols_full) + 1, -1, dtype=int)
         self._full2active[symbols] = np.arange(len(symbols))
         self.ignore_imaginary_parts = ignore_imaginary_parts
 
@@ -53,6 +53,13 @@ class MembershipsObservable(Observable):
         if mlag == 0 or model is None:
             return np.eye(self.n_sets)
         model = MembershipsObservable._to_markov_model(model)
+        # compute observable on prior in case for Bayesian models.
+        symbols = model.count_model.state_symbols
+        subset = self._full2active[symbols]  # find subset we are now working on
+        if np.any(subset < 0):
+            # restrict the model to the states known to the test model
+            model = model.submodel(np.flatnonzero(subset >= 0))
+            subset = subset[subset >= 0]
         # otherwise compute or predict them by model.propagate
         integer_lag = isinstance(mlag, numbers.Integral)
         # sparse models propagate by matrix products, not by their eigendecomposition
@@ -62,9 +69,6 @@ class MembershipsObservable(Observable):
         else:
             dtype = complex
         pk_on_set = np.zeros((self.n_sets, self.n_sets), dtype=dtype)
-        # compute observable on prior in case for Bayesian models.
-        symbols = model.count_model.state_symbols
-        subset = self._full2active[symbols]  # find subset we are now working on
         for i in range(self.n_sets):
             p0 = self.P0[:, i]  # starting distribution on reference active set
             p0sub = p0[subset]  # map distribution to new active set
