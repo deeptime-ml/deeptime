@@ -6,9 +6,13 @@ from os.path import abspath, join
 from os import pardir
 
 import pytest
+from hypothesis import given, strategies as st
+from hypothesis.extra import numpy as hnp
 
 import deeptime
 from deeptime.markov.tools.estimation import count_matrix, effective_count_matrix
+from deeptime.util.stats import statistical_inefficiency
+from tests.testing_utilities import fuzz
 
 """Unit tests for the transition_matrix module"""
 
@@ -103,26 +107,78 @@ class TestEffectiveCountMatrix(unittest.TestCase):
                                        err_msg='different result for njobs=%s' % n_jobs)
 
 
-class TestEffectiveCountMatrix_old_impl(unittest.TestCase):
+def test_statistical_inefficiency_does_not_depend_on_the_mean():
+    random_state = np.random.RandomState(1)
+    x = np.zeros(20000)
+    for t in range(1, len(x)):
+        x[t] = 0.9 * x[t - 1] + random_state.normal()
+    for shift in (0., 5.):  # an autoregressive process has the inefficiency (1 - a) / (1 + a)
+        np.testing.assert_allclose(statistical_inefficiency([x + shift]), 0.1 / 1.9, rtol=0.2)
+    for constant in (0., 0.1, 1.):
+        assert statistical_inefficiency([np.full(1000, constant)]) == 1.
 
-    def test_compare_with_old_impl(self):
-        # generated with v1.1@ from
-        # pyemma.datasets.load_2well_discrete().dtraj_T100K_dt10_n6good
-        Ceff_ref = np.array([[2.21353316e+04, 2.13659736e+03, 4.63558176e+02,
-                              1.56043628e+02, 3.88680098e+01, 1.14317676e+01],
-                             [1.84456322e+03, 3.74107190e+02, 1.79811199e+02,
-                              9.29024530e+01, 5.59412620e+01, 2.59727288e+01],
-                             [3.45678646e+02, 1.42148228e+02, 8.19775293e+01,
-                              7.75353971e+01, 5.73438875e+01, 8.19775293e+01],
-                             [9.08206988e+01, 6.53466003e+01, 7.82682445e+01,
-                              7.71606750e+01, 8.38060919e+01, 2.84276171e+02],
-                             [3.56219388e+01, 3.43186971e+01, 7.64568442e+01,
-                              1.13816439e+02, 2.51960055e+02, 1.33451946e+03],
-                             [1.57044024e+01, 3.26168358e+01, 1.12346879e+02,
-                              4.34287128e+02, 1.88573632e+03, 2.35837843e+04]])
-        ref_dtraj = deeptime.data.double_well_discrete().dtraj_n6good
-        Ceff = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0).toarray()
-        Ceff2 = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0, n_jobs=2).toarray()
 
-        np.testing.assert_allclose(Ceff, Ceff_ref, atol=1e-15, rtol=1e-8)
-        np.testing.assert_allclose(Ceff2, Ceff_ref, atol=1e-15, rtol=1e-8)
+def test_statistical_inefficiency_by_hand():
+    # m values followed by m others: the autocorrelation at lag k is (2m - 3k) / (2m - k), positive for k < 6
+    step = np.repeat([3., 5.], 8)
+    np.testing.assert_allclose(statistical_inefficiency([step]), 8 / 43)
+    np.testing.assert_allclose(statistical_inefficiency([step], mact=2.), 4 / 39)
+    # two constant trajectories on different levels are two samples
+    np.testing.assert_allclose(statistical_inefficiency([np.zeros(8), np.ones(8)]), 1 / 8)
+
+
+def test_effective_counts_of_a_markov_chain():
+    P = np.array([[.97, .03, 0.], [.02, .95, .03], [0., .04, .96]])
+    lag = 5
+    dtraj = deeptime.markov.msm.MarkovStateModel(P).simulate(100000, start=0, seed=3)
+    power = np.linalg.matrix_power
+    T = power(P, lag)
+    # variance of the sliding window estimate of T relative to that of independent counts
+    inflation = 1 + 2 * sum(np.diag(power(P, k))[:, None] * power(P, lag - k) * (np.diag(power(P, k))[None, :] - T)
+                            for k in range(1, lag)) / (T * (1 - T))
+    expected = count_matrix(dtraj, lag).toarray().sum(1) * (T / inflation).sum(1)
+    np.testing.assert_allclose(effective_count_matrix(dtraj, lag).toarray().sum(1), expected, rtol=0.1)
+
+
+@st.composite
+def integer_signals(draw):
+    """Small integers and a power of two as total length: means and products are exact, ties in the truncation too."""
+    n = 2 ** draw(st.integers(1, 7))
+    values = draw(st.sampled_from([st.integers(0, 1), st.integers(-4, 4)]))
+    x = draw(hnp.arrays(np.float64, n, elements=values.map(float)))
+    return np.split(x, sorted(draw(st.lists(st.integers(1, n - 1), max_size=3, unique=True))))
+
+
+@fuzz
+@given(integer_signals(), st.integers(-3, 3).filter(bool), st.integers(-8, 8))
+def test_statistical_inefficiency_of_affine_maps(trajs, scale, shift):
+    inefficiency = statistical_inefficiency(trajs)
+    assert 0 < inefficiency <= 1
+    np.testing.assert_allclose(statistical_inefficiency([scale * x + shift for x in trajs]), inefficiency, rtol=1e-12)
+
+
+@st.composite
+def discrete_trajectories(draw):
+    """Trajectories over a few states, a lag time with at least one transition, a relabeling of the visited states."""
+    states = st.integers(0, draw(st.integers(0, 4)))
+    dtrajs = [draw(hnp.arrays(np.int64, st.integers(2, 40), elements=states))]
+    dtrajs += draw(st.lists(hnp.arrays(np.int64, st.integers(1, 40), elements=states), max_size=2))
+    lag = draw(st.integers(1, len(dtrajs[0]) - 1))
+    visited = np.unique(np.concatenate(dtrajs))
+    relabeling = np.arange(visited[-1] + 1)
+    relabeling[visited] = draw(st.permutations(list(visited)))
+    return dtrajs, lag, relabeling
+
+
+@fuzz
+@given(discrete_trajectories())
+def test_effective_counts_scale_rows_and_follow_relabeling(data):
+    dtrajs, lag, relabeling = data
+    C = count_matrix(dtrajs, lag).toarray()
+    Ceff = effective_count_matrix(dtrajs, lag).toarray()
+    row_counts = C.sum(axis=1, keepdims=True)
+    factor = Ceff.sum(axis=1, keepdims=True) / np.maximum(row_counts, 1)
+    assert np.all((factor > 0) == (row_counts > 0)) and np.all(factor <= 1 + 1e-12)
+    np.testing.assert_allclose(Ceff, factor * C, rtol=1e-12)
+    relabeled = effective_count_matrix([relabeling[dtraj] for dtraj in dtrajs], lag).toarray()
+    np.testing.assert_allclose(relabeled[np.ix_(relabeling, relabeling)], Ceff, rtol=1e-12)
