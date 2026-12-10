@@ -305,7 +305,7 @@ def statistical_inefficiency(X, truncate_acf=True, mact=1.0):
     where
 
     .. math:
-        A(k) = \frac{\langle x_t x_{t+k} \rangle_t - \langle x^2 \rangle_t}{\mathrm{var}(x)}
+        A(k) = \frac{\langle x_t x_{t+k} \rangle_t - \langle x \rangle_t^2}{\mathrm{var}(x)}
 
     is the autocorrelation function of the signal :math:`{x_t}`, which is computed either for a single or multiple
     trajectories.
@@ -333,10 +333,11 @@ def statistical_inefficiency(X, truncate_acf=True, mact=1.0):
     N = _maxlength(X)  # max length
     # mean-free data
     xflat = np.concatenate(X)
+    if np.ptp(xflat) == 0:  # constant signal
+        return 1.0
     Xmean = np.mean(xflat)
     X0 = [(x - Xmean, len(x)) for x in X]  # mean-free trajectories with their lengths
-    # moments
-    x2m = np.mean(xflat ** 2)
+    variance = np.var(xflat)
     del xflat, Xmean
     # integrate damped autocorrelation
     corrsum = 0.0
@@ -353,7 +354,7 @@ def statistical_inefficiency(X, truncate_acf=True, mact=1.0):
         elif lag > 0:  # start integrating at lag 1 (effect of lag 0 is contained in the 0.5 below
             corrsum += acf * (1.0 - (float(lag) / float(N)))
     # compute damped correlation time
-    corrtime = 0.5 + mact * corrsum / x2m
+    corrtime = 0.5 + mact * corrsum / variance
     # return statistical inefficiency
     return 1.0 / (2 * corrtime)
 

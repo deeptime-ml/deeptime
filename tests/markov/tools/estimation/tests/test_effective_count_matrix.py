@@ -9,6 +9,7 @@ import pytest
 
 import deeptime
 from deeptime.markov.tools.estimation import count_matrix, effective_count_matrix
+from deeptime.util.stats import statistical_inefficiency
 
 """Unit tests for the transition_matrix module"""
 
@@ -103,23 +104,46 @@ class TestEffectiveCountMatrix(unittest.TestCase):
                                        err_msg='different result for njobs=%s' % n_jobs)
 
 
-class TestEffectiveCountMatrix_old_impl(unittest.TestCase):
+def test_statistical_inefficiency_does_not_depend_on_the_mean():
+    random_state = np.random.RandomState(1)
+    x = np.zeros(20000)
+    for t in range(1, len(x)):
+        x[t] = 0.9 * x[t - 1] + random_state.normal()
+    for shift in (0., 5.):  # an autoregressive process has the inefficiency (1 - a) / (1 + a)
+        np.testing.assert_allclose(statistical_inefficiency([x + shift]), 0.1 / 1.9, rtol=0.2)
+    for constant in (0., 0.1, 1.):
+        assert statistical_inefficiency([np.full(1000, constant)]) == 1.
 
-    def test_compare_with_old_impl(self):
-        # generated with v1.1@ from
-        # pyemma.datasets.load_2well_discrete().dtraj_T100K_dt10_n6good
-        Ceff_ref = np.array([[2.21353316e+04, 2.13659736e+03, 4.63558176e+02,
-                              1.56043628e+02, 3.88680098e+01, 1.14317676e+01],
-                             [1.84456322e+03, 3.74107190e+02, 1.79811199e+02,
-                              9.29024530e+01, 5.59412620e+01, 2.59727288e+01],
-                             [3.45678646e+02, 1.42148228e+02, 8.19775293e+01,
-                              7.75353971e+01, 5.73438875e+01, 8.19775293e+01],
-                             [9.08206988e+01, 6.53466003e+01, 7.82682445e+01,
-                              7.71606750e+01, 8.38060919e+01, 2.84276171e+02],
-                             [3.56219388e+01, 3.43186971e+01, 7.64568442e+01,
-                              1.13816439e+02, 2.51960055e+02, 1.33451946e+03],
-                             [1.57044024e+01, 3.26168358e+01, 1.12346879e+02,
-                              4.34287128e+02, 1.88573632e+03, 2.35837843e+04]])
+
+def test_effective_counts_of_a_markov_chain():
+    P = np.array([[.97, .03, 0.], [.02, .95, .03], [0., .04, .96]])
+    lag = 5
+    dtraj = deeptime.markov.msm.MarkovStateModel(P).simulate(100000, start=0, seed=3)
+    power = np.linalg.matrix_power
+    T = power(P, lag)
+    # variance of the sliding window estimate of T relative to that of independent counts
+    inflation = 1 + 2 * sum(np.diag(power(P, k))[:, None] * power(P, lag - k) * (np.diag(power(P, k))[None, :] - T)
+                            for k in range(1, lag)) / (T * (1 - T))
+    expected = count_matrix(dtraj, lag).toarray().sum(1) * (T / inflation).sum(1)
+    np.testing.assert_allclose(effective_count_matrix(dtraj, lag).toarray().sum(1), expected, rtol=0.1)
+
+
+class TestEffectiveCountMatrixReference(unittest.TestCase):
+
+    def test_compare_with_reference(self):
+        # dtraj_n6good is pyemma.datasets.load_2well_discrete().dtraj_T100K_dt10_n6good
+        Ceff_ref = np.array([[6.21851234e+03, 6.00237544e+02, 1.30228103e+02,
+                              4.38375734e+01, 1.09192491e+01, 3.21154384e+00],
+                             [1.05998180e+03, 2.14981416e+02, 1.03328851e+02,
+                              5.33865732e+01, 3.21467538e+01, 1.49252785e+01],
+                             [2.81788177e+02, 1.15875512e+02, 6.68259346e+01,
+                              6.32048248e+01, 4.67452350e+01, 6.68259346e+01],
+                             [7.60984468e+01, 5.47537605e+01, 6.55807753e+01,
+                              6.46527455e+01, 7.02209245e+01, 2.38194325e+02],
+                             [1.93295012e+01, 1.86223243e+01, 4.14877099e+01,
+                              6.17601136e+01, 1.36720862e+02, 7.24149118e+02],
+                             [4.00247664e+00, 8.31283610e+00, 2.86331021e+01,
+                              1.10683873e+02, 4.80605080e+02, 6.01064233e+03]])
         ref_dtraj = deeptime.data.double_well_discrete().dtraj_n6good
         Ceff = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0).toarray()
         Ceff2 = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0, n_jobs=2).toarray()

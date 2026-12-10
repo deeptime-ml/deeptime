@@ -78,7 +78,7 @@ class TestTransitionCountEstimator(unittest.TestCase):
         estimator = TransitionCountEstimator(lagtime=2, count_mode="effective")
         model = estimator.fit(dtraj).fetch_model()
         # effective counting
-        assert_array_equal(model.count_matrix, np.array([[1.6, 1.6], [1., 1.]]))
+        np.testing.assert_allclose(model.count_matrix, [[4 / 3, 4 / 3], [1., 1.]])
         assert_equal(model.lagtime, 2)
         assert model.counting_mode == "effective", "expected effective counting mode, " \
                                                    "got {}".format(model.counting_mode)
