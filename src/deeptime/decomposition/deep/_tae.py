@@ -69,6 +69,7 @@ class TAEModel(Model, Transformer):
         latent_code : ndarray or list of ndarray
             The trajectory / trajectories encoded to the latent representation.
         """
+        self._encoder.eval()
         out = []
         for data_tensor in map_data(data, device=self._device, dtype=self._dtype):
             out.append(self._encode(data_tensor).cpu().numpy())

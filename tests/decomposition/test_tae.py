@@ -61,3 +61,12 @@ def test_sanity(fixed_seed, two_state_hmm, model):
     dtraj = dt.clustering.KMeans(2).fit(out).transform(out)
     msm = dt.markov.msm.MaximumLikelihoodMSM().fit_from_discrete_timeseries(dtraj, 1).fetch_model()
     assert_array_almost_equal(msm.transition_matrix, [[.9, .1], [.1, .9]], decimal=1)
+
+
+def test_transform_in_eval_mode():
+    encoder = nn.Sequential(nn.Linear(2, 3), nn.BatchNorm1d(3), nn.Dropout(0.5), nn.Linear(3, 1)).train()
+    model = dt.decomposition.deep.TAEModel(encoder, MLP([1, 2]))
+    data = np.random.RandomState(1).randn(50, 2).astype(np.float32)
+    out = model.transform(data)
+    assert_(not encoder.training)
+    assert_array_almost_equal(model.transform(data), out)
