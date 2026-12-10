@@ -11,7 +11,7 @@ from deeptime.covariance import Covariance, CovarianceModel
 from deeptime.util.data import timeshifted_split, TimeLaggedDataset, TimeLaggedConcatDataset, TrajectoryDataset, \
     TrajectoriesDataset
 from deeptime.data import ellipsoids
-from deeptime.decomposition import TransferOperatorModel, CovarianceKoopmanModel, VAMP, cvsplit_trajs
+from deeptime.decomposition import TransferOperatorModel, CovarianceKoopmanModel, VAMP, TICA, cvsplit_trajs
 from tests.markov.msm.test_mlmsm import estimate_markov_model
 
 
@@ -58,6 +58,66 @@ def test_propagate(components):
                 K[i, i] = 0.
     if components is None:
         np.testing.assert_array_almost_equal(fwd, data @ K)
+
+
+@pytest.mark.parametrize("estimator,scaling", [(VAMP, "kinetic_map"), (TICA, "kinetic_map"), (TICA, "commute_map")],
+                         ids=lambda x: x if isinstance(x, str) else x.__name__)
+def test_scaling_only_affects_projection(estimator, scaling):
+    random_state = np.random.RandomState(42)
+    step = np.array([[.9, -.4, 0.], [.2, .8, .3], [0., -.3, .6]])
+    data = random_state.normal(size=(2000, 3))
+    for t in range(1, len(data)):
+        data[t] += step @ data[t - 1]
+    lag = 2
+    unscaled = estimator(lagtime=lag, scaling=None).fit(data).fetch_model()
+    scaled = estimator(lagtime=lag, scaling=scaling).fit(data).fetch_model()
+    assert not np.allclose(scaled.transform(data), unscaled.transform(data))
+
+    # the coefficient matrices are those of the projection
+    np.testing.assert_allclose((data - scaled.mean_0) @ scaled.singular_vectors_left, scaled.transform(data))
+    np.testing.assert_array_equal(scaled.singular_vectors_left, scaled.instantaneous_coefficients)
+    np.testing.assert_array_equal(scaled.singular_vectors_right, scaled.timelagged_coefficients)
+    # the singular functions have unit variance whatever the scaling
+    U, V = scaled.unscaled_singular_vectors_left, scaled.unscaled_singular_vectors_right
+    np.testing.assert_allclose(U, unscaled.singular_vectors_left)
+    np.testing.assert_allclose(V, unscaled.singular_vectors_right)
+    np.testing.assert_allclose(U.T @ scaled.cov_00 @ U, np.eye(3), atol=1e-10)
+    np.testing.assert_allclose(V.T @ scaled.cov_tt @ V, np.eye(3), atol=1e-10)
+    for r in (1, 2, "E"):
+        np.testing.assert_allclose(scaled.score(r), unscaled.score(r))
+    obs = np.eye(3)
+    np.testing.assert_allclose(scaled.expectation(obs, obs, lag_multiple=2),
+                               unscaled.expectation(obs, obs, lag_multiple=2))
+
+    # the frames the instantaneous covariance was estimated from
+    frames = np.concatenate([data[:-lag], data[lag:]]) if estimator is TICA else data[:-lag]
+    correlation = np.corrcoef(frames.T, scaled.transform(frames).T)[:3, 3:]
+    np.testing.assert_allclose(scaled.feature_component_correlation, correlation, atol=1e-10)
+
+
+@pytest.mark.parametrize("estimator", [VAMP, TICA], ids=lambda x: x.__name__)
+@pytest.mark.parametrize("dim", [None, 2])
+def test_vampe_score_of_test_data(estimator, dim):
+    random_state = np.random.RandomState(53)
+    step = np.array([[.95, -.2, 0.], [.1, .9, .2], [0., -.2, .7]])
+    data = random_state.normal(size=(800, 3))
+    for t in range(1, len(data)):
+        data[t] += step @ data[t - 1]
+    lag = 5
+    train, test = data[:400], data[400:]  # short enough for their means to differ
+    model = estimator(lagtime=lag).fit(train).fetch_model()
+    test_model = estimator(lagtime=lag).fit(test).fetch_model()
+    assert not np.allclose(model.cov.mean_0, test_model.cov.mean_0, atol=1e-1)
+
+    x, y = test[:-lag], test[lag:]
+    if estimator is TICA:  # reversible estimate
+        x, y = np.concatenate([x, y]), np.concatenate([y, x])
+    # singular functions of the model on the test data, the first one is the constant function
+    f = np.column_stack([np.ones(len(x)), (x - model.cov.mean_0) @ model.unscaled_singular_vectors_left[:, :dim]])
+    g = np.column_stack([np.ones(len(y)), (y - model.cov.mean_t) @ model.unscaled_singular_vectors_right[:, :dim]])
+    k = np.diag(np.concatenate([[1.], model.singular_values[:dim]]))
+    reference = np.trace(2 * k @ f.T @ g - k @ f.T @ f @ k @ g.T @ g / len(x)) / len(x)
+    np.testing.assert_allclose(model.score(r="E", test_model=test_model, dim=dim), reference)
 
 
 @pytest.fixture(params=['trajectory', 'time-lagged-ds', 'concat-time-lagged-ds', 'traj-ds', 'trajs-ds'])

@@ -62,7 +62,8 @@ def vamp_score(koopman_model, r: Union[float, str],
     If the Koopman model was estimated using correlations that are based on data with its sample mean removed,
     this effectively removes the constant function from the singular function space and artificially lowers the score
     by 1. This is accounted for in this method, i.e., if :code:`koopman_model.cov.data_mean_removed` evaluates to
-    `True`, the score is internally incremented by 1.
+    `True`, the score is internally incremented by 1. The singular functions are centered with the means of the
+    training data, which the VAMP-E score of test covariances takes into account.
 
     The VAMP-:math:`r` and VAMP-E scores are computed according to :footcite:`wu2020variational`,
     Equation (33) and Equation (30), respectively.
@@ -96,14 +97,18 @@ def vamp_score(koopman_model, r: Union[float, str],
     else:
         sort_ix = np.arange(koopman_model.singular_values.shape[0])[:dim]  # already sorted
 
-    U = koopman_model.instantaneous_coefficients[:, sort_ix]
-    V = koopman_model.timelagged_coefficients[:, sort_ix]
+    U = koopman_model.unscaled_singular_vectors_left[:, sort_ix]
+    V = koopman_model.unscaled_singular_vectors_right[:, sort_ix]
 
     if r == 'e':
         K = np.diag(koopman_model.singular_values[sort_ix])
+        cov_00, cov_tt = cov_test.cov_00, cov_test.cov_tt
+        if cov_test.data_mean_removed:
+            cov_00 = _around_mean(cov_00, cov_test.mean_0, koopman_model.cov.mean_0)
+            cov_tt = _around_mean(cov_tt, cov_test.mean_t, koopman_model.cov.mean_t)
         # see https://arxiv.org/pdf/1707.04659.pdf eqn. (30)
         score = np.trace(2.0 * np.linalg.multi_dot([K, U.T, cov_test.cov_0t, V])
-                         - np.linalg.multi_dot([K, U.T, cov_test.cov_00, U, K, V.T, cov_test.cov_tt, V]))
+                         - np.linalg.multi_dot([K, U.T, cov_00, U, K, V.T, cov_tt, V]))
     else:
         # see https://arxiv.org/pdf/1707.04659.pdf eqn. (33)
         A = np.atleast_2d(spd_inv_sqrt(U.T.dot(cov_test.cov_00).dot(U), epsilon=epsilon))
@@ -114,6 +119,14 @@ def vamp_score(koopman_model, r: Union[float, str],
     if koopman_model.cov.data_mean_removed:
         score += 1
     return score
+
+
+def _around_mean(cov, mean, new_mean):
+    r""" Converts a covariance matrix around `mean` to the second moment matrix around `new_mean`. """
+    if mean is None or new_mean is None:
+        return cov
+    shift = mean - new_mean
+    return cov + np.outer(shift, shift)
 
 
 def vamp_score_data(data, data_lagged, transformation=None, r=2, epsilon=1e-6, dim=None):

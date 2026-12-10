@@ -163,7 +163,8 @@ class VAMP(EstimatorTransformer):
         self._covariance_estimator = None  # internal covariance estimator
 
     _DiagonalizationResults = namedtuple("DiagonalizationResults", ['rank0', 'rankt', 'singular_values',
-                                                                    'left_singular_vecs', 'right_singular_vecs'])
+                                                                    'left_singular_vecs', 'right_singular_vecs',
+                                                                    'scaling_factors'], defaults=[None])
 
     @staticmethod
     def _decomposition(covariances, epsilon, scaling, dim, var_cutoff) -> _DiagonalizationResults:
@@ -184,13 +185,12 @@ class VAMP(EstimatorTransformer):
         U = np.dot(L0, A[:, :m])
         V = np.dot(Lt, BT[:m, :].T)
 
-        # scale vectors
-        if scaling is not None and scaling in ("km", "kinetic_map"):
-            U *= s[np.newaxis, 0:m]  # scaled left singular functions induce a kinetic map
-            V *= s[np.newaxis, 0:m]  # scaled right singular functions induce a kinetic map wrt. backward propagator
+        # scaled left singular functions induce a kinetic map, scaled right ones wrt. the backward propagator
+        scaling_factors = s[:m] if scaling in ("km", "kinetic_map") else None
 
         return VAMP._DiagonalizationResults(
-            rank0=rank0, rankt=rankt, singular_values=singular_values, left_singular_vecs=U, right_singular_vecs=V
+            rank0=rank0, rankt=rankt, singular_values=singular_values, left_singular_vecs=U, right_singular_vecs=V,
+            scaling_factors=scaling_factors
         )
 
     @classmethod
@@ -390,7 +390,7 @@ class VAMP(EstimatorTransformer):
             rank_0=decomposition.rank0, rank_t=decomposition.rankt, dim=self.dim,
             var_cutoff=self.var_cutoff, cov=covariances, scaling=self.scaling, epsilon=self.epsilon,
             instantaneous_obs=self.observable_transform,
-            timelagged_obs=self.observable_transform
+            timelagged_obs=self.observable_transform, scaling_factors=decomposition.scaling_factors
         )
 
     def fit(self, data, *args, **kw):
