@@ -431,6 +431,46 @@ class TestCovarEstimatorWeightsList(unittest.TestCase):
         with self.assertRaises(ValueError):
             Covariance(1, compute_c0t=True).fit(data, weights=weights[:10])
 
+    def test_weights_per_trajectory(self):
+        rng = np.random.default_rng(17)
+        data = [rng.normal(size=(50, 2)), rng.normal(size=(40, 2)) + 3]
+        weights = [rng.uniform(size=50), rng.uniform(size=40)]
+        for lagtime in (3, 0):
+            x = np.concatenate([traj[:len(traj) - lagtime] for traj in data])
+            w = np.concatenate([wt[:len(wt) - lagtime] for wt in weights])
+            for weights_form in (weights, tuple(weights), [list(wt) for wt in weights]):
+                est = Covariance(lagtime, compute_c0t=lagtime > 0, remove_data_mean=True, bessels_correction=False)
+                model = est.fit(data, weights=weights_form).fetch_model()
+                np.testing.assert_allclose(model.mean_0, np.average(x, axis=0, weights=w))
+                np.testing.assert_allclose(model.cov_00, np.cov(x, rowvar=False, aweights=w, bias=True))
+
+    def test_weights_plain_list(self):
+        rng = np.random.default_rng(18)
+        data, weights = rng.normal(size=(50, 2)), rng.uniform(size=50)
+        for lagged in (True, False):
+            expected = Covariance(1, compute_c0t=lagged).fit(data, weights=weights).fetch_model()
+            model = Covariance(1, compute_c0t=lagged).fit(data, weights=list(weights)).fetch_model()
+            np.testing.assert_equal(model.mean_0, expected.mean_0)
+            np.testing.assert_equal(model.cov_00, expected.cov_00)
+
+    def test_weights_one_array_for_all_trajectories(self):
+        rng = np.random.default_rng(19)
+        data, weights = [rng.normal(size=(50, 2)), rng.normal(size=(50, 2)) + 3], rng.uniform(size=50)
+        for lagged in (True, False):
+            model = Covariance(1, compute_c0t=lagged).fit(data, weights=weights).fetch_model()
+            expected = Covariance(1, compute_c0t=lagged).fit(data, weights=[weights, weights]).fetch_model()
+            np.testing.assert_equal(model.mean_0, expected.mean_0)
+            np.testing.assert_equal(model.cov_00, expected.cov_00)
+
+    def test_weights_not_matching_trajectories(self):
+        data = [np.random.normal(size=(50, 2)), np.random.normal(size=(50, 2))]
+        for lagged in (True, False):
+            for traj_data, weights in ((data[:1] + [data[1][:40]], np.ones(50)), (data, np.ones(100)),
+                                       (data, [np.ones(50)]), (data, [np.ones(50), np.ones(49)]),
+                                       (data, [np.ones(50), np.ones(50), np.ones(50)])):
+                with self.assertRaisesRegex(ValueError, "Weights have incompatible shape"):
+                    Covariance(1, compute_c0t=lagged).fit(traj_data, weights=weights)
+
     def test_re_estimate_weight_types(self):
         # check different types are allowed and re-estimation works
         x = np.random.random((100, 2))
