@@ -449,16 +449,19 @@ class Covariance(Estimator):
 
         lazy_weights = False
         wsplit = itertools.repeat((None, None))  # tuple of None that can be unpacked into two Nones
+        wtraj = itertools.repeat(weights)
 
         if weights is not None:
             if hasattr(weights, 'weights'):
                 lazy_weights = True
-            elif len(np.atleast_1d(weights)) != len(data[0]):
-                raise ValueError(
-                    "Weights have incompatible shape "
-                    f"(#weights={len(weights) if weights is not None else None} != {len(data[0])}=#frames.")
-            elif isinstance(weights, np.ndarray):
-                wsplit = timeshifted_split(weights, lagtime=lagtime, n_splits=n_splits)
+            else:
+                if not isinstance(weights, (list, tuple)) or np.ndim(weights[:1]) == 1:  # same for each trajectory
+                    weights = [weights] * len(data)
+                wtraj = [np.atleast_1d(w) for w in weights]
+                if [len(w) for w in wtraj] != [len(x) for x in data]:
+                    raise ValueError("Weights have incompatible shape "
+                                     f"(#weights={[len(w) for w in wtraj]} != {[len(x) for x in data]}=#frames).")
+                wsplit = timeshifted_split(wtraj, lagtime=lagtime, n_splits=n_splits)
 
         if self.is_lagged:
             t = 0
@@ -471,8 +474,8 @@ class Covariance(Estimator):
                 self.partial_fit((x, y), weights=w, column_selection=column_selection)
                 t += len(x)
         else:
-            for x in data:
-                self.partial_fit(x, weights=weights, column_selection=column_selection)
+            for x, w in zip(data, wtraj):
+                self.partial_fit(x, weights=w, column_selection=column_selection)
 
         return self
 
