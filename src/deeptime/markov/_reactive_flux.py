@@ -129,12 +129,19 @@ class ReactiveFlux(Model):
 
     @property
     def rate(self):
-        r""" Rate (inverse mfpt) of :math:`A\\rightarrow B` transitions in units of :math:`1/ \mathrm{time}`. """
+        r""" Rate (inverse mfpt) of :math:`A\\rightarrow B` transitions in units of :math:`1/ \mathrm{time}`, where
+        time is the time step of the transition matrix. For a flux obtained from
+        :meth:`MarkovStateModel.reactive_flux <deeptime.markov.msm.MarkovStateModel.reactive_flux>`, this is the
+        rate per lag time. """
         return self._kAB
 
     @property
     def mfpt(self):
-        """ Mean-first-passage-time (inverse rate) of :math:`A\\rightarrow B` transitions. """
+        """ Mean-first-passage-time (inverse rate) of :math:`A\\rightarrow B` transitions in time steps of the
+        transition matrix. For a flux obtained from
+        :meth:`MarkovStateModel.reactive_flux <deeptime.markov.msm.MarkovStateModel.reactive_flux>`, this is in
+        units of the lag time, whereas :meth:`MarkovStateModel.mfpt <deeptime.markov.msm.MarkovStateModel.mfpt>`
+        is in units of the trajectory time step. """
         return 1. / self._kAB
 
     def pathways(self, fraction=1.0, maxiter=1000):

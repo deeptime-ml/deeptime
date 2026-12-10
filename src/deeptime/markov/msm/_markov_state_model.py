@@ -611,7 +611,10 @@ class MarkovStateModel(Model):
             raise ValueError('Chosen set contains states that are not included in the active set.')
 
     def mfpt(self, A, B):
-        """Mean first passage times from set A to set B, in units of the input trajectory time step.
+        """Mean first passage times from set A to set B, in units of the input trajectory time step, i.e., the
+        mean first passage time in steps of the transition matrix multiplied by :attr:`lagtime`. In contrast, the
+        flux returned by :meth:`reactive_flux` has its mean first passage time in units of the lag time and its
+        rate per lag time.
 
         Parameters
         ----------
@@ -999,7 +1002,8 @@ class MarkovStateModel(Model):
         tptobj : ReactiveFlux
             An object containing the reactive A->B flux network
             and several additional quantities, such as the stationary probability,
-            committors and set definitions.
+            committors and set definitions. Its mean first passage time is in units of the lag time and
+            its rate is per lag time, i.e., unlike :meth:`mfpt` they are not scaled by :attr:`lagtime`.
 
         See also
         --------
