@@ -86,6 +86,17 @@ def test_stlsq_single_target(fit_intercept):
     np.testing.assert_allclose(optimizer.predict(x), reference.predict(x), atol=1e-10)
 
 
+def test_sindy_1d_derivative():
+    t = np.linspace(0, 2, 400)
+    x = np.exp(-0.7 * t)[:, np.newaxis]
+    model = SINDy(optimizer=STLSQ(threshold=0.1)).fit(x, y=-0.7 * x[:, 0]).fetch_model()
+    column = SINDy(optimizer=STLSQ(threshold=0.1)).fit(x, y=-0.7 * x).fetch_model()
+    assert_equal(model.coefficients.shape, column.coefficients.shape)
+    np.testing.assert_allclose(model.coefficients, column.coefficients)
+    assert_equal(model.predict(x).shape, (400, 1))
+    assert_equal(model.equations(), column.equations())
+
+
 def test_score(data_lorenz):
     x, x_dot, t = data_lorenz
     model = SINDy().fit(x, y=x_dot).fetch_model()

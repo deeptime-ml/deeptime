@@ -320,7 +320,9 @@ class SINDy(Estimator):
 
         """
         if y is not None:
-            x_dot = y
+            x_dot = np.asarray(y)
+            if x_dot.ndim == 1:
+                x_dot = x_dot[:, np.newaxis]  # same model as a (n_samples, 1) derivative
         elif t is not None:
             x_dot = np.gradient(x, t, axis=0)
         else:
