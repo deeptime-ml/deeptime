@@ -5,7 +5,7 @@ import pytest
 from numpy.testing import assert_almost_equal, assert_raises, assert_equal, assert_
 
 from deeptime.data import BirthDeathChain
-from deeptime.markov import count_states, TransitionCountModel
+from deeptime.markov import count_states, TransitionCountModel, TransitionCountEstimator
 from deeptime.markov.msm import MaximumLikelihoodMSM, MarkovStateModel
 from deeptime.markov.tools.analysis import stationary_distribution
 from deeptime.markov.tools.estimation import count_matrix, transition_matrix
@@ -88,6 +88,16 @@ def test_score_independent_of_test_set_size(r):
     est = MaximumLikelihoodMSM(reversible=False, lagtime=1).fit_fetch(dtraj)
     assert_almost_equal(est.score([dtraj], r=r), est.score(r=r))
     assert_almost_equal(est.score([dtraj, dtraj], r=r), est.score(r=r))
+
+
+@pytest.mark.parametrize("r", [1, 2, "E"])
+def test_score_unsorted_submodel(r):
+    gen = MarkovStateModel([[.8, .15, .05], [.1, .6, .3], [.3, .1, .6]])
+    train, test = gen.simulate(5000, start=0, seed=1), gen.simulate(1000, start=0, seed=2)
+    counts = TransitionCountEstimator(1, 'sliding').fit_fetch(train)
+    sorted_msm, unsorted_msm = (MaximumLikelihoodMSM(reversible=False).fit_fetch(counts.submodel(states))
+                                for states in ([0, 1, 2], [2, 0, 1]))
+    assert_almost_equal(unsorted_msm.score(test, r=r, dim=2), sorted_msm.score(test, r=r, dim=2))
 
 
 def test_update_transition_matrix():

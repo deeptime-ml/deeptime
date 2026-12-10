@@ -1280,10 +1280,9 @@ class MarkovStateModel(Model):
                 .fit(dtrajs).fetch_model()
 
             # map to present active set
-            common_symbols = set(self.count_model.state_symbols).intersection(cm.state_symbols)
-            common_states = self.count_model.symbols_to_states(common_symbols)
+            _, common_states, common_states_cm = np.intersect1d(self.count_model.state_symbols, cm.state_symbols,
+                                                                return_indices=True)
             c0t_test = np.zeros((self.n_states, self.n_states), dtype=self.transition_matrix.dtype)
-            common_states_cm = cm.symbols_to_states(common_symbols)
             # only set counts for common states
             c0t_test[np.ix_(common_states, common_states)] = cm.count_matrix[np.ix_(common_states_cm, common_states_cm)]
             # VAMP-E is not invariant under scaling of the covariances, use the same normalization as the model
