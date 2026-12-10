@@ -22,9 +22,9 @@ class TestHitting(unittest.TestCase):
         P = np.array([[0., 1., 0.],
                       [0., 1., 0.],
                       [0., 0., 1.]])
-        sol = np.array([1, 0, 0])
+        sol = np.array([1, 1, 0])
         assert_allclose(hitting_probability(P, 1), sol)
-        assert_allclose(hitting_probability(P, [1, 2]), sol)
+        assert_allclose(hitting_probability(P, [1, 2]), np.array([1, 1, 1]))
 
     def test_hitting2(self):
         P = np.array([[1.0, 0.0, 0.0, 0.0],
