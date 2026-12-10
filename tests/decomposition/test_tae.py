@@ -70,3 +70,24 @@ def test_transform_in_eval_mode():
     out = model.transform(data)
     assert_(not encoder.training)
     assert_array_almost_equal(model.transform(data), out)
+
+
+def test_tvae_kl_term_is_summed_over_batch():
+    import torch
+
+    class Encoder(nn.Module):  # mu = 1 and logvar = 0, i.e., a KL divergence of 1 per sample
+        def forward(self, x):
+            return torch.ones(len(x), 2), torch.zeros(len(x), 2)
+
+    class Decoder(nn.Module):  # reconstructs zeros
+        def __init__(self):
+            super().__init__()
+            self.p = nn.Parameter(torch.zeros(1))
+
+        def forward(self, z):
+            return torch.zeros(len(z), 3) * self.p
+
+    tvae = dt.decomposition.deep.TVAE(Encoder(), Decoder(), beta=2.)
+    for n in [1, 10]:
+        x = torch.zeros(n, 3)
+        assert_array_almost_equal(tvae.evaluate_loss(x, x).item(), 2. * n / 3.)
