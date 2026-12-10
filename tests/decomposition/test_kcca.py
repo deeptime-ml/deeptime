@@ -1,4 +1,5 @@
-from numpy.testing import assert_equal
+import numpy as np
+from numpy.testing import assert_equal, assert_allclose
 
 import deeptime as dt
 
@@ -10,3 +11,13 @@ def test_kcca_sanity():
 
     assert_equal(kcca_model.eigenvalues.shape, (5,))
     assert_equal(kcca_model.eigenvectors.shape, (200, 5))
+
+
+def test_kcca_transform_training_data():
+    # the eigenvectors are the canonical functions evaluated on the training data
+    rng = np.random.default_rng(42)
+    x = rng.uniform(-2, 2, size=(150, 2))
+    y = x + .3 * rng.normal(size=x.shape)
+    kcca = dt.decomposition.KernelCCA(dt.kernels.GaussianKernel(1.), n_eigs=4, epsilon=1e-3)
+    model = kcca.fit((x, y)).fetch_model()
+    assert_allclose(model.transform(x), model.eigenvectors, atol=1e-8)

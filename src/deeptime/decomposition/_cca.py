@@ -18,21 +18,27 @@ class KernelCCAModel(TransferOperatorModel):
     eigenvalues : (n, ) ndarray
         The eigenvalues.
     eigenvectors : (m, n) ndarray
-        The eigenvectors of the nonlinear transform of the input data.
+        The eigenvectors of the nonlinear transform of the input data, i.e., the canonical functions evaluated on
+        the input data.
+    coefficients : (m, n) ndarray
+        Coefficients of the canonical functions :math:`f(x) = k(x, X) c + b` with respect to the input data.
+    offset : (n, ) ndarray
+        The offset :math:`b` of the canonical functions, it accounts for the centering of the kernel.
 
     See Also
     --------
     KernelCCA
     """
 
-    def __init__(self, data, kernel: Kernel, eigenvalues: np.ndarray, eigenvectors: np.ndarray):
+    def __init__(self, data, kernel: Kernel, eigenvalues: np.ndarray, eigenvectors: np.ndarray,
+                 coefficients: np.ndarray, offset: np.ndarray):
         self._kernel = kernel
         self._eigenvalues = eigenvalues
         self._eigenvectors = eigenvectors
         self._data = data
         super().__init__(np.diag(np.sqrt(eigenvalues)),
-                         instantaneous_obs=lambda x: (self.kernel.apply(x, self._data) @ self.eigenvectors),
-                         timelagged_obs=lambda x: (self.kernel.apply(x, self._data) @ self.eigenvectors))
+                         instantaneous_obs=lambda x: self.kernel.apply(x, self._data) @ coefficients + offset,
+                         timelagged_obs=lambda x: self.kernel.apply(x, self._data) @ coefficients + offset)
 
     @property
     def kernel(self) -> Kernel:
@@ -114,7 +120,13 @@ class KernelCCA(Estimator):
             eigenvectors = eigenvectors[:, :self.n_eigs]
             eigenvalues = eigenvalues[:self.n_eigs]
 
-        self._model = KernelCCAModel(x, self.kernel, eigenvalues, eigenvectors)
+        # The eigenvectors are the canonical functions evaluated on x. With alpha as below, G_0 @ alpha reproduces
+        # them, so that the functions are k_centered(., x) @ alpha = k(., x) @ coefficients + offset.
+        alpha = scipy.linalg.solve(G_0 + self.epsilon * I, Ak @ eigenvectors, assume_a='sym') / eigenvalues
+        coefficients = N @ alpha
+        offset = -np.mean(gram_0 @ coefficients, axis=0)
+
+        self._model = KernelCCAModel(x, self.kernel, eigenvalues, eigenvectors, coefficients, offset)
         return self
 
     def fetch_model(self) -> Optional[KernelCCAModel]:
