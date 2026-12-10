@@ -76,6 +76,27 @@ class TestPCCA(unittest.TestCase):
                         [0., 0., 0., 1.]])
         assert_allclose(chi, sol)
 
+    def test_pcca_components_by_largest_eigenvalues(self):
+        X1 = np.full((6, 6), 1e-3)
+        X1[:3, :3] = X1[3:, 3:] = 1
+        P1 = X1 / X1.sum(1, keepdims=True)
+        P2 = np.array([[.1, .5, .2, .2],
+                       [.5, .1, .2, .2],
+                       [.2, .2, .1, .5],
+                       [.2, .2, .5, .1]])
+        P = np.zeros((10, 10))
+        P[:6, :6], P[6:, 6:] = P1, P2
+        # n=2
+        chi = pcca(P, 2)
+        sol = np.zeros((10, 2))
+        sol[:6, 0] = sol[6:, 1] = 1
+        assert_allclose(chi, sol)
+        # n=3
+        chi = pcca(P, 3)
+        sol = np.zeros((10, 3))
+        sol[:6, :2], sol[6:, 2] = pcca(P1, 2), 1
+        assert_allclose(chi, sol)
+
     def test_pcca_4(self):
         P = np.array([[0.9, 0.1, 0.0, 0.0],
                       [0.1, 0.8, 0.1, 0.0],

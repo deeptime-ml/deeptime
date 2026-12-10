@@ -383,7 +383,7 @@ def pcca(P: np.ndarray, m: int, pi: np.ndarray = None, transition_matrix_tol: fl
     closed_components_ev_flat = np.hstack(closed_components_ev)
     closed_components_enum_flat = np.hstack(closed_components_enum)
     # which components should be clustered?
-    component_indexes = closed_components_enum_flat[np.argsort(closed_components_ev_flat)][0:m]
+    component_indexes = closed_components_enum_flat[np.argsort(-closed_components_ev_flat.real, kind='stable')][0:m]
     # cluster each component
     ipcca = 0
     for i in range(n_closed_components):
