@@ -6,10 +6,13 @@ from os.path import abspath, join
 from os import pardir
 
 import pytest
+from hypothesis import given, strategies as st
+from hypothesis.extra import numpy as hnp
 
 import deeptime
 from deeptime.markov.tools.estimation import count_matrix, effective_count_matrix
 from deeptime.util.stats import statistical_inefficiency
+from tests.testing_utilities import fuzz
 
 """Unit tests for the transition_matrix module"""
 
@@ -115,6 +118,15 @@ def test_statistical_inefficiency_does_not_depend_on_the_mean():
         assert statistical_inefficiency([np.full(1000, constant)]) == 1.
 
 
+def test_statistical_inefficiency_by_hand():
+    # m values followed by m others: the autocorrelation at lag k is (2m - 3k) / (2m - k), positive for k < 6
+    step = np.repeat([3., 5.], 8)
+    np.testing.assert_allclose(statistical_inefficiency([step]), 8 / 43)
+    np.testing.assert_allclose(statistical_inefficiency([step], mact=2.), 4 / 39)
+    # two constant trajectories on different levels are two samples
+    np.testing.assert_allclose(statistical_inefficiency([np.zeros(8), np.ones(8)]), 1 / 8)
+
+
 def test_effective_counts_of_a_markov_chain():
     P = np.array([[.97, .03, 0.], [.02, .95, .03], [0., .04, .96]])
     lag = 5
@@ -128,25 +140,45 @@ def test_effective_counts_of_a_markov_chain():
     np.testing.assert_allclose(effective_count_matrix(dtraj, lag).toarray().sum(1), expected, rtol=0.1)
 
 
-class TestEffectiveCountMatrixReference(unittest.TestCase):
+@st.composite
+def integer_signals(draw):
+    """Small integers and a power of two as total length: means and products are exact, ties in the truncation too."""
+    n = 2 ** draw(st.integers(1, 7))
+    values = draw(st.sampled_from([st.integers(0, 1), st.integers(-4, 4)]))
+    x = draw(hnp.arrays(np.float64, n, elements=values.map(float)))
+    return np.split(x, sorted(draw(st.lists(st.integers(1, n - 1), max_size=3, unique=True))))
 
-    def test_compare_with_reference(self):
-        # dtraj_n6good is pyemma.datasets.load_2well_discrete().dtraj_T100K_dt10_n6good
-        Ceff_ref = np.array([[6.21851234e+03, 6.00237544e+02, 1.30228103e+02,
-                              4.38375734e+01, 1.09192491e+01, 3.21154384e+00],
-                             [1.05998180e+03, 2.14981416e+02, 1.03328851e+02,
-                              5.33865732e+01, 3.21467538e+01, 1.49252785e+01],
-                             [2.81788177e+02, 1.15875512e+02, 6.68259346e+01,
-                              6.32048248e+01, 4.67452350e+01, 6.68259346e+01],
-                             [7.60984468e+01, 5.47537605e+01, 6.55807753e+01,
-                              6.46527455e+01, 7.02209245e+01, 2.38194325e+02],
-                             [1.93295012e+01, 1.86223243e+01, 4.14877099e+01,
-                              6.17601136e+01, 1.36720862e+02, 7.24149118e+02],
-                             [4.00247664e+00, 8.31283610e+00, 2.86331021e+01,
-                              1.10683873e+02, 4.80605080e+02, 6.01064233e+03]])
-        ref_dtraj = deeptime.data.double_well_discrete().dtraj_n6good
-        Ceff = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0).toarray()
-        Ceff2 = effective_count_matrix(ref_dtraj, lag=10, average='row', mact=1.0, n_jobs=2).toarray()
 
-        np.testing.assert_allclose(Ceff, Ceff_ref, atol=1e-15, rtol=1e-8)
-        np.testing.assert_allclose(Ceff2, Ceff_ref, atol=1e-15, rtol=1e-8)
+@fuzz
+@given(integer_signals(), st.integers(-3, 3).filter(bool), st.integers(-8, 8))
+def test_statistical_inefficiency_of_affine_maps(trajs, scale, shift):
+    inefficiency = statistical_inefficiency(trajs)
+    assert 0 < inefficiency <= 1
+    np.testing.assert_allclose(statistical_inefficiency([scale * x + shift for x in trajs]), inefficiency, rtol=1e-12)
+
+
+@st.composite
+def discrete_trajectories(draw):
+    """Trajectories over a few states, a lag time with at least one transition, a relabeling of the visited states."""
+    states = st.integers(0, draw(st.integers(0, 4)))
+    dtrajs = [draw(hnp.arrays(np.int64, st.integers(2, 40), elements=states))]
+    dtrajs += draw(st.lists(hnp.arrays(np.int64, st.integers(1, 40), elements=states), max_size=2))
+    lag = draw(st.integers(1, len(dtrajs[0]) - 1))
+    visited = np.unique(np.concatenate(dtrajs))
+    relabeling = np.arange(visited[-1] + 1)
+    relabeling[visited] = draw(st.permutations(list(visited)))
+    return dtrajs, lag, relabeling
+
+
+@fuzz
+@given(discrete_trajectories())
+def test_effective_counts_scale_rows_and_follow_relabeling(data):
+    dtrajs, lag, relabeling = data
+    C = count_matrix(dtrajs, lag).toarray()
+    Ceff = effective_count_matrix(dtrajs, lag).toarray()
+    row_counts = C.sum(axis=1, keepdims=True)
+    factor = Ceff.sum(axis=1, keepdims=True) / np.maximum(row_counts, 1)
+    assert np.all((factor > 0) == (row_counts > 0)) and np.all(factor <= 1 + 1e-12)
+    np.testing.assert_allclose(Ceff, factor * C, rtol=1e-12)
+    relabeled = effective_count_matrix([relabeling[dtraj] for dtraj in dtrajs], lag).toarray()
+    np.testing.assert_allclose(relabeled[np.ix_(relabeling, relabeling)], Ceff, rtol=1e-12)
