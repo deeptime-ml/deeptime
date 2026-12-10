@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import scipy.sparse
 from numpy.testing import assert_almost_equal, assert_raises, assert_equal, assert_
 
 from deeptime.data import BirthDeathChain
@@ -119,6 +120,14 @@ def test_submodel(msm):
 
     with assert_raises(ValueError):
         msm.submodel([0, 5])  # state 5 does not exist
+
+
+def test_submodel_sparse():
+    transition_matrix = np.random.default_rng(3).uniform(size=(5, 5))
+    transition_matrix /= transition_matrix.sum(1, keepdims=True)
+    expected = MarkovStateModel(transition_matrix).submodel([0, 2, 3]).transition_matrix
+    submodel = MarkovStateModel(scipy.sparse.csr_matrix(transition_matrix)).submodel([0, 2, 3])
+    np.testing.assert_allclose(submodel.transition_matrix.toarray(), expected)
 
 
 def test_submodel_4_states():

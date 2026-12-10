@@ -297,7 +297,10 @@ class MarkovStateModel(Model):
         if count_model is not None:
             count_model = count_model.submodel(states)
         transition_matrix = submatrix(self.transition_matrix, states)
-        transition_matrix /= transition_matrix.sum(axis=1)[:, None]
+        if issparse(transition_matrix):
+            transition_matrix = transition_matrix.multiply(1. / transition_matrix.sum(axis=1).reshape(-1, 1))
+        else:
+            transition_matrix /= transition_matrix.sum(axis=1)[:, None]
         # set stationary distribution to None, gets recomputed in the constructor
         return MarkovStateModel(transition_matrix, stationary_distribution=None,
                                 reversible=self.reversible, n_eigenvalues=min(self.n_eigenvalues, len(states)),
