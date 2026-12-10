@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -30,6 +32,24 @@ def test_gather():
     print(stats.L, stats.mean, stats.R)
     np.testing.assert_almost_equal(stats.R, 5. + 0.2, decimal=2)
     np.testing.assert_almost_equal(stats.L, 5. - 0.2, decimal=2)
+
+
+def test_gather_complex():
+    class MyObject(object):
+
+        def __init__(self, value):
+            self.value = value
+
+    g = np.random.default_rng(seed=42)
+    values = g.normal(size=(1000, 3)) + 1j * g.normal(size=(1000, 3))
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', np.exceptions.ComplexWarning)
+        stats = QuantityStatistics.gather([MyObject(v) for v in values], 'value')
+    np.testing.assert_allclose(stats.mean, values.mean(axis=0))
+    np.testing.assert_allclose(stats.std, values.std(axis=0))
+    (l_real, r_real), (l_imag, r_imag) = confidence_interval(values.real), confidence_interval(values.imag)
+    np.testing.assert_allclose(stats.L, l_real + 1j * l_imag)
+    np.testing.assert_allclose(stats.R, r_real + 1j * r_imag)
 
 
 @pytest.mark.parametrize('conf', [.5, .55, .91])
