@@ -53,6 +53,7 @@ homepage = "https://deeptime-ml.github.io"
 repository = "https://github.com/deeptime-ml/deeptime"
 documentation = "https://deeptime-ml.github.io"
 download = "https://pypi.org/project/deeptime/#files"
+changelog = "https://github.com/deeptime-ml/deeptime/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 deep-learning = ['torch']
