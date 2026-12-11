@@ -104,7 +104,8 @@ def backward_committor_sensitivity(T, A, B, index):
 
     backT = numpy.dot(mIEQ, numpy.dot(trT, mEQ))
 
-    qMat = forward_committor_sensitivity(backT, A, B, index)
+    # the backward committor from A to B is the forward committor from B to A of the time-reversed chain
+    qMat = forward_committor_sensitivity(backT, B, A, index)
 
     matA = trT - numpy.identity(n)
     matA = numpy.concatenate((matA, [one]))

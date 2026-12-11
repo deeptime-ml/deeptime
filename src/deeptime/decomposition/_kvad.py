@@ -147,7 +147,7 @@ class KVAD(EstimatorTransformer):
         g_yy = self.kernel.gram(y)
         assert g_yy.shape == (n_data, n_data)
 
-        cov = Covariance().fit(chi_x).fetch_model()
+        cov = Covariance(remove_data_mean=True).fit(chi_x).fetch_model()
         chi_x_w = cov.whiten(chi_x, epsilon=self.epsilon)
         chi_y_w = cov.whiten(chi_y, epsilon=self.epsilon)
 

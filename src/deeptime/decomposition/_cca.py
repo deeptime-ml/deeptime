@@ -18,21 +18,31 @@ class KernelCCAModel(TransferOperatorModel):
     eigenvalues : (n, ) ndarray
         The eigenvalues.
     eigenvectors : (m, n) ndarray
-        The eigenvectors of the nonlinear transform of the input data.
+        The eigenvectors of the nonlinear transform of the input data, i.e., the canonical functions evaluated on
+        the input data.
+    coefficients : (m, n) ndarray, optional, default=None
+        Coefficients of the canonical functions :math:`f(x) = k(x, X) c + b` with respect to the input data.
+        If not given, the eigenvectors are used.
+    offset : (n, ) ndarray, optional, default=None
+        The offset :math:`b` of the canonical functions, it accounts for the centering of the kernel.
+        Zero if not given.
 
     See Also
     --------
     KernelCCA
     """
 
-    def __init__(self, data, kernel: Kernel, eigenvalues: np.ndarray, eigenvectors: np.ndarray):
+    def __init__(self, data, kernel: Kernel, eigenvalues: np.ndarray, eigenvectors: np.ndarray,
+                 coefficients: Optional[np.ndarray] = None, offset: Optional[np.ndarray] = None):
         self._kernel = kernel
         self._eigenvalues = eigenvalues
         self._eigenvectors = eigenvectors
         self._data = data
+        self._coefficients = eigenvectors if coefficients is None else coefficients
+        self._offset = np.zeros(np.shape(eigenvectors)[1]) if offset is None else offset
         super().__init__(np.diag(np.sqrt(eigenvalues)),
-                         instantaneous_obs=lambda x: (self.kernel.apply(x, self._data) @ self.eigenvectors),
-                         timelagged_obs=lambda x: (self.kernel.apply(x, self._data) @ self.eigenvectors))
+                         instantaneous_obs=lambda x: self.kernel.apply(x, self._data) @ self.coefficients + self.offset,
+                         timelagged_obs=lambda x: self.kernel.apply(x, self._data) @ self.coefficients + self.offset)
 
     @property
     def kernel(self) -> Kernel:
@@ -46,6 +56,16 @@ class KernelCCAModel(TransferOperatorModel):
     @property
     def eigenvectors(self) -> np.ndarray:
         return self._eigenvectors
+
+    @property
+    def coefficients(self) -> np.ndarray:
+        r""" The coefficients :math:`c` of the canonical functions :math:`f(x) = k(x, X) c + b`. """
+        return self._coefficients
+
+    @property
+    def offset(self) -> np.ndarray:
+        r""" The offset :math:`b` of the canonical functions :math:`f(x) = k(x, X) c + b`. """
+        return self._offset
 
 
 class KernelCCA(Estimator):
@@ -114,7 +134,13 @@ class KernelCCA(Estimator):
             eigenvectors = eigenvectors[:, :self.n_eigs]
             eigenvalues = eigenvalues[:self.n_eigs]
 
-        self._model = KernelCCAModel(x, self.kernel, eigenvalues, eigenvectors)
+        # the eigenvectors are G_0 @ alpha, the canonical functions k(., x) @ coefficients + offset evaluated on x
+        scale = eigenvalues.real if np.isrealobj(eigenvectors) else eigenvalues
+        alpha = scipy.linalg.solve(G_0 + self.epsilon * I, Ak @ eigenvectors, assume_a='sym') / scale
+        coefficients = N @ alpha
+        offset = -np.mean(gram_0 @ coefficients, axis=0)
+
+        self._model = KernelCCAModel(x, self.kernel, eigenvalues, eigenvectors, coefficients, offset)
         return self
 
     def fetch_model(self) -> Optional[KernelCCAModel]:

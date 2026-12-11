@@ -45,11 +45,14 @@ class TestSensitivitiesDense(unittest.TestCase):
                               [0., 3.46021, 4.49826, 5.88235],
                               [0., 0., 0., 0.]])
 
+        # backward committor sensitivity; the previously stored values were those of 1 - q_backward
+        # (they differ from these by a constant per row, i.e. they agree up to sign on row-stochastic
+        # perturbations), see test_backward_committor_sensitivity_finite_differences.
         self.qSI41 = np.array(
-            [[-0.8370915, -4.4385316, 0.7235325, 2.4042048],
-             [-1.4649101, 1.8717024, 2.8727056, 4.2073585],
-             [-3.4978465, 15.8788050, 8.7609111, 10.0461416],
-             [-1.9432481, 13.1056296, 5.5811895, 5.5811898]]
+            [[3.5041043, 7.1055449, 1.9434801, 0.2628078],
+             [6.1321826, 2.7955538, 1.7945652, 0.4599137],
+             [14.6421503, -4.7345079, 2.3833812, 1.0981613],
+             [8.1345279, -6.9143488, 0.6100896, 0.6100896]]
         )
 
         self.S2zero = np.zeros((2, 2))
@@ -208,3 +211,31 @@ def test_forward_committor_sensitivity_multiple_target_states():
                 numeric[k, l] = (_forward_committor(Tp, A, B)[index]
                                  - _forward_committor(Tm, A, B)[index]) / (2 * eps)
         assert_allclose(analytic, numeric, atol=1e-5)
+
+
+def test_backward_committor_sensitivity_finite_differences():
+    # regression: backward_committor_sensitivity evaluated the forward committor sensitivity of the
+    # reversed chain with A and B in the original order, which is the sensitivity of 1 - q_backward.
+    # Compare against central finite differences of the dense backward committor along perturbations
+    # that keep T row-stochastic (T + eps * (E_kl - E_km)).
+    from deeptime.markov.tools.analysis import committor
+    T = np.array([[0.9, 0.04, 0.03, 0.03],
+                  [0.02, 0.94, 0.02, 0.02],
+                  [0.01, 0.01, 0.94, 0.04],
+                  [0.01, 0.01, 0.08, 0.9]])
+    A, B = [0], [3]
+    n = len(T)
+    eps = 1e-6
+    for index in (1, 2):
+        analytic = committor_sensitivity(T, A, B, index, forward=False)
+        for k in range(n):
+            for l in range(n):
+                for m in range(n):
+                    if l == m:
+                        continue
+                    D = np.zeros((n, n))
+                    D[k, l] = 1.
+                    D[k, m] = -1.
+                    numeric = (committor(T + eps * D, A, B, forward=False)[index]
+                               - committor(T - eps * D, A, B, forward=False)[index]) / (2 * eps)
+                    assert_allclose(np.sum(analytic * D), numeric, atol=1e-6)

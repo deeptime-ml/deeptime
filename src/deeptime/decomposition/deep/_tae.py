@@ -69,6 +69,7 @@ class TAEModel(Model, Transformer):
         latent_code : ndarray or list of ndarray
             The trajectory / trajectories encoded to the latent representation.
         """
+        self._encoder.eval()
         out = []
         for data_tensor in map_data(data, device=self._device, dtype=self._dtype):
             out.append(self._encode(data_tensor).cpu().numpy())
@@ -278,7 +279,8 @@ class TVAE(TAE):
         self._beta = beta
 
     def evaluate_loss(self, x: "torch.Tensor", y: "torch.Tensor"):
-        r""" Evaluates the reconstruction loss and latent regularization loss, returns the sum.
+        r""" Evaluates the reconstruction loss and latent regularization loss, returns the sum. Both are summed
+        over the batch.
 
         Parameters
         ----------
@@ -296,7 +298,7 @@ class TVAE(TAE):
         z = _reparameterize(mu, logvar)
         y_hat = self._decoder(z)
         mse_val = self._mse_loss(y_hat, y)
-        kld = torch.mean(-0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp(), dim=1), dim=0)
+        kld = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp())
         return mse_val + self._beta * kld / float(y.shape[1])
 
     def fetch_model(self) -> TVAEModel:

@@ -61,3 +61,33 @@ def test_sanity(fixed_seed, two_state_hmm, model):
     dtraj = dt.clustering.KMeans(2).fit(out).transform(out)
     msm = dt.markov.msm.MaximumLikelihoodMSM().fit_from_discrete_timeseries(dtraj, 1).fetch_model()
     assert_array_almost_equal(msm.transition_matrix, [[.9, .1], [.1, .9]], decimal=1)
+
+
+def test_transform_in_eval_mode():
+    encoder = nn.Sequential(nn.Linear(2, 3), nn.BatchNorm1d(3), nn.Dropout(0.5), nn.Linear(3, 1)).train()
+    model = dt.decomposition.deep.TAEModel(encoder, MLP([1, 2]))
+    data = np.random.RandomState(1).randn(50, 2).astype(np.float32)
+    out = model.transform(data)
+    assert_(not encoder.training)
+    assert_array_almost_equal(model.transform(data), out)
+
+
+def test_tvae_kl_term_is_summed_over_batch():
+    import torch
+
+    class Encoder(nn.Module):  # mu = 1 and logvar = 0, i.e., a KL divergence of 1 per sample
+        def forward(self, x):
+            return torch.ones(len(x), 2), torch.zeros(len(x), 2)
+
+    class Decoder(nn.Module):  # reconstructs zeros
+        def __init__(self):
+            super().__init__()
+            self.p = nn.Parameter(torch.zeros(1))
+
+        def forward(self, z):
+            return torch.zeros(len(z), 3) * self.p
+
+    tvae = dt.decomposition.deep.TVAE(Encoder(), Decoder(), beta=2.)
+    for n in [1, 10]:
+        x = torch.zeros(n, 3)
+        assert_array_almost_equal(tvae.evaluate_loss(x, x).item(), 2. * n / 3.)
