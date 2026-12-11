@@ -2,8 +2,9 @@ import numpy as np
 import pytest
 from numpy.testing import assert_equal, assert_, assert_raises
 from scipy.integrate import odeint
-from sklearn.linear_model import LinearRegression
-from sklearn.preprocessing import PolynomialFeatures
+from sklearn.linear_model import Lasso, LinearRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
 import deeptime as dt
 from deeptime.sindy import SINDy, STLSQ
@@ -95,6 +96,37 @@ def test_sindy_1d_derivative():
     np.testing.assert_allclose(model.coefficients, column.coefficients)
     assert_equal(model.predict(x).shape, (400, 1))
     assert_equal(model.equations(), column.equations())
+
+
+def test_refit_other_dimension():
+    rng = np.random.default_rng(0)
+    x2, x3 = rng.normal(size=(50, 2)), rng.normal(size=(50, 3))
+    est = SINDy(library=PolynomialFeatures(degree=1), optimizer=STLSQ(threshold=0.0))
+    est.fit(x2, y=x2)
+    model = est.fit(x3, y=x3).fetch_model()
+    fresh = SINDy(library=PolynomialFeatures(degree=1), optimizer=STLSQ(threshold=0.0)).fit(x3, y=x3).fetch_model()
+    assert_(est.input_features is None)
+    assert_equal(model.equations(), fresh.equations())
+
+
+@pytest.mark.parametrize("make", [
+    lambda: SINDy(library=PolynomialFeatures(degree=1), optimizer=STLSQ(threshold=0.0)),
+    lambda: SINDy(library=make_pipeline(StandardScaler(), PolynomialFeatures(degree=1)),
+                  optimizer=STLSQ(threshold=0.0)),
+    lambda: SINDy(library=PolynomialFeatures(degree=1), optimizer=Lasso(alpha=1e-3, warm_start=True)),
+], ids=["stlsq", "fitted_library", "warm_start"])
+def test_fetched_model_survives_refit(make):
+    rng = np.random.default_rng(0)
+    x, x_other = rng.normal(size=(50, 2)), 5 + 3 * rng.normal(size=(50, 2))
+    est = make()
+    model = est.fit(x, y=x).fetch_model()
+    expected = make().fit(x, y=x).fetch_model()
+    est.fit(x_other, y=-x_other)
+    np.testing.assert_allclose(model.predict(x), expected.predict(x))
+    assert_equal(model.equations(), expected.equations())
+    if not isinstance(est.optimizer, Lasso):  # warm-started Lasso cannot change shape
+        est.fit(x_other[:, :1], y=x_other[:, :1])
+        np.testing.assert_allclose(model.predict(x), expected.predict(x))
 
 
 def test_score(data_lorenz):
