@@ -215,3 +215,27 @@ def test_left_eigenvectors_complex_eigenvalues():
     P = np.array([[.2, .7, .1], [.1, .2, .7], [.6, .1, .3]])
     left = eigenvectors(P, right=False)
     np.testing.assert_allclose(left @ P, eigenvalues(P)[:, None] * left, atol=1e-12)
+
+
+def _cyclic_chain():
+    P = np.zeros((6, 6))
+    for i in range(6):
+        P[i, i], P[i, (i + 1) % 6], P[i, (i + 3) % 6] = .3, .6, .1
+    return P
+
+
+def _count_chain():
+    C = np.array([[3, 7, 8, 3, 8, 7], [7, 2, 3, 8, 7, 2], [9, 3, 4, 7, 5, 5],
+                  [1, 1, 1, 9, 7, 4], [0, 8, 6, 0, 2, 2], [6, 6, 7, 0, 9, 2]], dtype=float)
+    return C / C.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("make_P", [_cyclic_chain, _count_chain])
+@pytest.mark.parametrize("k", [2, 3, 4])
+def test_rdl_decomposition_sparse_complex_eigenvalues(make_P, k):
+    from scipy.sparse import csr_matrix
+    P = make_P()
+    for _ in range(20):  # arpack starts from a random vector
+        R, D, L = rdl_decomposition(csr_matrix(P), k=k, norm='standard')
+        np.testing.assert_allclose(L @ P, D @ L, atol=1e-10)
+        np.testing.assert_allclose(L @ R, np.eye(k), atol=1e-10)

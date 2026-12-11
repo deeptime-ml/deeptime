@@ -309,9 +309,15 @@ def rdl_decomposition_nrev(T, norm='standard', k=None, ncv=None):
     # Standard norm: Euclidean norm is 1 for r and LR = I.
     if norm == 'standard':
         if is_sparse:
-            r, L = sla.eigs(T.transpose(), k=k, which='LM', ncv=ncv)
-            ind = np.argsort(np.abs(r))[::-1]
-            L = L[:, ind]
+            r, Lr = sla.eigs(T.transpose(), k=k, which='LM', ncv=ncv)
+            # Pair by eigenvalue, not modulus: a complex pair has equal modulus.
+            # T is real, so conj(l) is the left eigenvector for conj(r).
+            L = np.empty_like(R)
+            free = np.ones(len(r), dtype=bool)
+            for i, vi in enumerate(v):
+                j = np.argmin(np.where(free, np.minimum(np.abs(r - vi), np.abs(r.conj() - vi)), np.inf))
+                free[j] = False
+                L[:, i] = Lr[:, j] if np.abs(r[j] - vi) <= np.abs(r[j].conj() - vi) else Lr[:, j].conj()
         else:
             L = la.solve(np.transpose(R), np.eye(d))
 
