@@ -867,18 +867,19 @@ class HiddenMarkovModel(Model):
             observation_symbols = observation_symbols[obs]
 
         state_probabilities = self.state_probabilities
-        if state_probabilities is not None:
+        hidden_state_trajectories = self.hidden_state_trajectories
+        hidden_states_change = not np.array_equal(states, np.arange(self.n_hidden_states))
+        if hidden_states_change and state_probabilities is not None:
             # restrict to the selected hidden states and renormalize
             state_probabilities = [gamma[:, states] for gamma in state_probabilities]
             state_probabilities = [gamma / np.maximum(gamma.sum(axis=1, keepdims=True), np.finfo(float).tiny)
                                    for gamma in state_probabilities]
-
-        hidden_state_trajectories = self.hidden_state_trajectories
-        if hidden_state_trajectories is not None:
+        if hidden_states_change and hidden_state_trajectories is not None:
             # relabel to the selected hidden states, frames in removed states are marked with -1
             mapping = np.full(self.n_hidden_states + 1, -1)  # the last entry keeps -1 at -1
             mapping[states] = np.arange(len(states))
-            hidden_state_trajectories = [mapping[traj] for traj in hidden_state_trajectories]
+            hidden_state_trajectories = [mapping[traj].astype(np.result_type(traj.dtype, np.int8))
+                                         for traj in hidden_state_trajectories]
 
         model = HiddenMarkovModel(transition_model=transition_model, output_model=output_model,
                                   initial_distribution=initial_distribution, likelihoods=self.likelihoods,

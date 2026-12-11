@@ -33,9 +33,15 @@ def test_relaxation_obs(hmm):
 
 
 def test_submodel_relabels_hidden_states(hmm):
-    gammas = [np.array([[.2, .5, .3], [.6, .2, .2], [0., 0., 1.]])]
+    gammas = [np.array([[.2, .5, .3], [.2, .7, .1], [0., 0., 1.]])]
     hmm = HiddenMarkovModel(hmm.transition_model, hmm.output_model, state_probabilities=gammas,
-                            hidden_state_trajectories=[np.array([0, 1, 2, 2, 1, 0])])
+                            hidden_state_trajectories=[np.array([0, 1, 2, 2, 1, 0], dtype=np.int32)])
     sub = hmm.submodel(states=np.array([2, 1]))
     assert_array_equal(sub.hidden_state_trajectories[0], [-1, 1, 0, 0, 1, -1])
-    assert_allclose(sub.state_probabilities[0], [[.375, .625], [.5, .5], [1., 0.]])
+    assert sub.hidden_state_trajectories[0].dtype == np.int32
+    assert_allclose(sub.state_probabilities[0], [[.375, .625], [.125, .875], [1., 0.]])
+    # nothing changes if all hidden states are kept
+    sub = hmm.submodel(obs=np.array([0, 1, 2]))
+    assert_array_equal(sub.hidden_state_trajectories[0], hmm.hidden_state_trajectories[0])
+    assert sub.hidden_state_trajectories[0].dtype == np.int32
+    assert_array_equal(sub.state_probabilities[0], gammas[0])
