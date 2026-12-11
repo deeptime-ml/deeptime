@@ -338,8 +338,9 @@ class SINDy(Estimator):
         x_transformed = self.library.transform(x)
         self.n_output_features_ = x_transformed.shape[1]
         self.optimizer.fit(x_transformed, x_dot)
-        if self.input_features is None:
-            self.input_features = [f"x{i}" for i in range(self.n_input_features_)]
+        input_features = self.input_features
+        if input_features is None:
+            input_features = [f"x{i}" for i in range(self.n_input_features_)]
 
         if hasattr(self.optimizer, "intercept_"):
             intercept = self.optimizer.intercept_
@@ -349,7 +350,7 @@ class SINDy(Estimator):
         self._model = SINDyModel(
             library=self.library,
             coefficients=self.optimizer.coef_,
-            input_features=self.input_features,
+            input_features=input_features,
             intercept=intercept,
         )
 

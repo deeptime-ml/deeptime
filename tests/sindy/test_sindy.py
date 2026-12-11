@@ -97,6 +97,17 @@ def test_sindy_1d_derivative():
     assert_equal(model.equations(), column.equations())
 
 
+def test_refit_other_dimension():
+    rng = np.random.default_rng(0)
+    x2, x3 = rng.normal(size=(50, 2)), rng.normal(size=(50, 3))
+    est = SINDy(library=PolynomialFeatures(degree=1), optimizer=STLSQ(threshold=0.0))
+    est.fit(x2, y=x2)
+    model = est.fit(x3, y=x3).fetch_model()
+    fresh = SINDy(library=PolynomialFeatures(degree=1), optimizer=STLSQ(threshold=0.0)).fit(x3, y=x3).fetch_model()
+    assert_(est.input_features is None)
+    assert_equal(model.equations(), fresh.equations())
+
+
 def test_score(data_lorenz):
     x, x_dot, t = data_lorenz
     model = SINDy().fit(x, y=x_dot).fetch_model()
