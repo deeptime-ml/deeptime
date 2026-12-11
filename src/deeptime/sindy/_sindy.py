@@ -1,3 +1,4 @@
+from copy import deepcopy
 from typing import Optional
 from warnings import warn
 
@@ -348,10 +349,10 @@ class SINDy(Estimator):
             intercept = 0
 
         self._model = SINDyModel(
-            library=self.library,
-            coefficients=self.optimizer.coef_,
+            library=deepcopy(self.library),
+            coefficients=np.array(self.optimizer.coef_),
             input_features=input_features,
-            intercept=intercept,
+            intercept=deepcopy(intercept),
         )
 
         return self
