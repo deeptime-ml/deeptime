@@ -5,9 +5,10 @@
   - go into docs folder
   - make sure deps are there `pip install ".[docs]"`
   - `make html`
+- [ ] in `CHANGELOG.md`, rename `Unreleased` to `X.Y.Z (YYYY-MM-DD)`, review the section, add a new empty `Unreleased` section above it, and commit
 - [ ] create a tag `git tag $version -a`
 - [ ] push the tag `git push --tags origin $version`
-- [ ] draft a release on github based on tag
+- [ ] draft a release on github based on tag, with the new section of `CHANGELOG.md` as notes
 - [ ] pypi release:
   - [ ] pushing the tag triggers the GitHub Actions wheels workflow
   - [ ] wheels and sdist are built and published to PyPI automatically via trusted publishing
