@@ -230,3 +230,13 @@ class TestKoopmanTICA(unittest.TestCase):
 
         np.testing.assert_allclose(m.weights_input, self.weight_obj.weights_input)
         np.testing.assert_allclose(m.const_weight_input, self.weight_obj.const_weight_input)
+
+    def test_koopman_estimator_one_dimensional(self):
+        from deeptime.covariance import KoopmanWeightingEstimator
+        x = [traj[:, :1] + traj[:, 1:2] for traj in self.data]
+        m1 = KoopmanWeightingEstimator(lagtime=self.tau, epsilon=self.epsilon).fit(x).fetch_model()
+        # the same feature twice spans the same space, its covariance is truncated to rank one
+        x2 = [np.concatenate([traj, traj], axis=1) for traj in x]
+        m2 = KoopmanWeightingEstimator(lagtime=self.tau, epsilon=self.epsilon).fit(x2).fetch_model()
+        for traj, traj2 in zip(x, x2):
+            np.testing.assert_allclose(m1.weights(traj), m2.weights(traj2))

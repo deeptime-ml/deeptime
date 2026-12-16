@@ -116,7 +116,9 @@ def test_spd_inv_sqrt(spd_matrix, epsilon, method, return_rank):
 
 def test_spd_inv_splid_1d():
     W = np.array([[.5]])
-    assert_almost_equal(spd_inv_split(W).squeeze(), 1. / np.sqrt(.5))
+    L = spd_inv_split(W)
+    assert_equal(L.shape, (1, 1))
+    assert_almost_equal(L.squeeze(), 1. / np.sqrt(.5))
 
     with assert_raises(ZeroRankError):
         spd_inv_split(np.array([[.001]]), epsilon=.01)

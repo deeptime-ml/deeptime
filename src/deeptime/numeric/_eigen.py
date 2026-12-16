@@ -270,7 +270,7 @@ def spd_inv_split(W, epsilon=1e-10, method='QR', canonical_signs=False):
         if W[0, 0] < epsilon:
             raise ZeroRankError(
                 'All eigenvalues are smaller than %g, rank reduction would discard all dimensions.' % epsilon)
-        L = 1. / _np.sqrt(W[0, 0])
+        L = _np.array([[1. / _np.sqrt(W[0, 0])]])
     else:
         if epsilon == 0.:
             sm, Vm = _np.linalg.eigh(.5 * (W + W.T))
