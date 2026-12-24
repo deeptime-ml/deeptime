@@ -200,4 +200,5 @@ def by_state(dtrajs, n_samples, subset=None, replace=True):
     """
     # generate connected state indices
     indices = compute_index_states(dtrajs, subset=subset)
-    return indices_by_state(indices, n_samples, subset=subset, replace=replace)
+    # the indices are already restricted to the subset and ordered like it
+    return indices_by_state(indices, n_samples, replace=replace)
