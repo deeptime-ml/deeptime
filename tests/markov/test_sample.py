@@ -97,6 +97,17 @@ def test_sample_by_state_replace_subset():
             assert (dtraj[sidx[i][t, 1]] == subset[i])
 
 
+def test_by_state_subset():
+    dtraj = [0, 1, 2, 3, 2, 1, 0]
+    subset = [2, 3]
+    sidx = sample.by_state(dtraj, 5, subset=subset)
+    assert_equal(len(sidx), len(subset))
+    for i in range(len(subset)):
+        assert (sidx[i].shape[0] == 5)
+        for t in range(sidx[i].shape[0]):
+            assert (dtraj[sidx[i][t, 1]] == subset[i])
+
+
 def test_index_states_subset():
     dtraj = [55, 66, 77]
     subset = [33, 44, 55, 66, 77, 88]

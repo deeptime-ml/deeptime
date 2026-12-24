@@ -38,6 +38,7 @@ What changes for users of deeptime from one release to the next, newest first.
 ### Fixed
 
 - **`plot_ck_test` labels its lines correctly.** The legend labels were swapped: the solid line is the estimate, the dashed line the prediction. ([#374](https://github.com/deeptime-ml/deeptime/pull/374))
+- `deeptime.markov.sample.by_state` with a `subset` samples the states of the subset. It indexed the states of the subset by their value instead of their position, which raised an `IndexError` or returned frames of other states. ([#387](https://github.com/deeptime-ml/deeptime/pull/387))
 - `ck_test` works for sparse Markov state models and, with `n_observables`, for `VAMP` and `TICA` models fitted without `dim`. Its predictions for Markov state models are real instead of `complex128` when the lag times are integer multiples of the test model's lag time. ([#364](https://github.com/deeptime-ml/deeptime/pull/364))
 - `Covariance.fit` accepts a list with one weight array per trajectory, as documented. It raised a `ValueError`. ([#378](https://github.com/deeptime-ml/deeptime/pull/378))
 - Weights given as an object with a `weights(X)` method, as documented, work in `Covariance.partial_fit` and with it in `VAMP.partial_fit`, `TICA.partial_fit`, `VAMP.fit_from_timeseries`, and `Covariance.fit` without time-lagged covariances. They raised a `TypeError`. ([#367](https://github.com/deeptime-ml/deeptime/pull/367))
