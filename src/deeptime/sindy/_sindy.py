@@ -188,7 +188,7 @@ class SINDyModel(Model):
 
     def equations(self, precision=3):
         """
-        Get the right-hand sides of the learned equations.
+        Get the right-hand sides of the learned equations. An :attr:`intercept` of the optimizer is the last term.
 
         Parameters
         ----------
@@ -204,6 +204,7 @@ class SINDyModel(Model):
             input_features=self.input_features
         )
         equation_list = [None] * len(self.coef_)
+        intercepts = np.broadcast_to(self.intercept_, len(self.coef_))
 
         for k, row_coef in enumerate(self.coef_):
             terms = [
@@ -211,6 +212,8 @@ class SINDyModel(Model):
                 for i, coef in enumerate(row_coef)
                 if coef != 0
             ]
+            if intercepts[k] != 0:
+                terms.append(f"{intercepts[k]:.{precision}f}")
             equation_list[k] = " + ".join(terms)
 
         return equation_list
