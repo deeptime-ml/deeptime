@@ -155,6 +155,20 @@ def test_equations(data_lorenz):
     assert_equal(model.equations(precision=3), expected_equations)
 
 
+def test_equations_include_intercept(capsys):
+    x = np.random.default_rng(0).normal(size=(50, 2))
+    y = np.stack([2. * x[:, 0] + 3., -1. * x[:, 1]], axis=1)
+    library = PolynomialFeatures(degree=1, include_bias=False)
+    optimizer = STLSQ(alpha=0., fit_intercept=True)
+
+    model = SINDy(library=library, optimizer=optimizer).fit(x, y=y).fetch_model()
+    model.intercept_ = np.round(model.intercept_, 10)  # exactly 0 for the second equation
+
+    assert_equal(model.equations(precision=2), ["2.00 x0 + 3.00", "-1.00 x1"])
+    model.print(precision=1)
+    assert_equal(capsys.readouterr().out.splitlines(), ["x0' = 2.0 x0 + 3.0", "x1' = -1.0 x1"])
+
+
 def test_predict(data_lorenz):
     x, _, _ = data_lorenz
     # Learn the identity map
