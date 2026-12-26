@@ -106,7 +106,7 @@ def timeshifted_split(inputs, lagtime: int, chunksize: int = 1000, stride: int =
     """
     if lagtime < 0:
         raise ValueError('lagtime has to be non-negative')
-    if int(chunksize) < 0:
+    if int(chunksize) <= 0:
         raise ValueError('chunksize has to be positive')
 
     if shuffle and random_state is None:
