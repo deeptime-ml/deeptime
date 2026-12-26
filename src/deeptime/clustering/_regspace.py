@@ -149,6 +149,7 @@ class RegularSpace(Estimator):
             impl.regspace.cluster(data, self._clustercenters, self.dmin, self.max_centers, n_jobs)
             self._converged = True
         except impl.regspace.MaxCentersReachedException:
+            self._converged = False
             warnings.warn('Maximum number of cluster centers reached.'
                           ' Consider increasing max_centers or choose'
                           ' a larger minimum distance, dmin.')
@@ -181,7 +182,10 @@ class RegularSpace(Estimator):
         if not isinstance(data, (tuple, list)):
             data = [data]
 
+        converged = []
         for traj in data:
             self.partial_fit(traj, n_jobs=n_jobs)
+            converged.append(self._converged)
+        self._converged = len(converged) > 0 and all(converged)
 
         return self

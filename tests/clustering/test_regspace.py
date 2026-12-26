@@ -96,3 +96,16 @@ class TestRegSpaceClustering(unittest.TestCase):
         with np.testing.assert_raises(ValueError):
             est.max_centers = 0  # must be positive
 
+    def test_converged_with_several_trajectories(self):
+        inside, far = np.array([[0.], [.5]]), np.array([[0.], [10.], [20.]])
+        for trajs, converged in [([inside, far], False), ([far, inside], False), ([inside, inside], True)]:
+            est = RegularSpace(dmin=1., max_centers=2)
+            np.testing.assert_equal(est.fit(trajs).fetch_model().converged, converged)
+
+    def test_converged_partial_fit(self):
+        far = np.array([[0.], [10.], [20.]])
+        est = RegularSpace(dmin=1., max_centers=2).fit(far[:2])
+        np.testing.assert_equal(est.fetch_model().converged, True)
+        np.testing.assert_equal(est.partial_fit(far).fetch_model().converged, False)
+        est.max_centers = 3
+        np.testing.assert_equal(est.partial_fit(far).fetch_model().converged, True)
