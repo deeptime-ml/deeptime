@@ -103,7 +103,7 @@ class TRAM(_MSMBaseEstimator):
         If `True`, the log-likelihood is stored every callback_interval steps. For calculation of the log-likelihood the
         transition matrix needs to be constructed, which will slow down estimation. By default, log-likelihoods are
         not computed.
-    callback_interval : int, optional, default=0
+    callback_interval : int, optional, default=1
         Every `callback_interval` iteration steps, the callback function is called and error increments are stored. If
         `track_log_likelihoods=true`, the log-likelihood are also stored. If `callback_interval=0`, no call to the
         callback function is done.

@@ -37,6 +37,7 @@ What changes for users of deeptime from one release to the next, newest first.
 
 ### Fixed
 
+- **Constructor defaults in the API reference.** Corrected the documented defaults for `DMD`, `CovarianceKoopmanModel`, `MaximumLikelihoodHMM`, `MaximumLikelihoodMSM`, `TRAM` and `MLP`. The estimators behave as before.
 - **`plot_ck_test` labels its lines correctly.** The legend labels were swapped: the solid line is the estimate, the dashed line the prediction. ([#374](https://github.com/deeptime-ml/deeptime/pull/374))
 - `ck_test` works for sparse Markov state models and, with `n_observables`, for `VAMP` and `TICA` models fitted without `dim`. Its predictions for Markov state models are real instead of `complex128` when the lag times are integer multiples of the test model's lag time. ([#364](https://github.com/deeptime-ml/deeptime/pull/364))
 - `Covariance.fit` accepts a list with one weight array per trajectory, as documented. It raised a `ValueError`. ([#378](https://github.com/deeptime-ml/deeptime/pull/378))

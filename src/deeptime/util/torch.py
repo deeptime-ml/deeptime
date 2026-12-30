@@ -47,7 +47,7 @@ class MLP(nn.Module if nn is not None else object):
     nonlinearity : callable, default=None
         A callable (like a constructor) which yields an instance of a particular activation function.
         Defaults to ELU.
-    initial_batchnorm : bool, default=True
+    initial_batchnorm : bool, default=False
         Whether to use batch normalization before the data enters the rest of the network.
     output_nonlinearity : callable, default=None
         The output activation/nonlinearity. If the data decomposes into states, it can make sense to use
