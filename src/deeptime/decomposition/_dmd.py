@@ -70,8 +70,8 @@ class DMD(EstimatorTransformer):
         The estimation mode, see :attr:`available_modes` for available modes.
     rank : int or None, optional, default=None
         Truncation of the rank after performing SVD.
-    driver : str, default='numpy'
-        Which package to use for the SVD. Defaults to numpy, can also be 'scipy'.
+    driver : str, default='scipy'
+        Which package to use for the SVD. Defaults to 'scipy', can also be 'numpy'.
 
     Notes
     -----

@@ -64,7 +64,7 @@ class MaximumLikelihoodHMM(Estimator):
     maxit : int, optional, default=1000
         Stopping criterion for EM iteration. When this many iterations are performed without reaching the requested
         accuracy, the iteration is stopped without convergence and a warning is given.
-    maxit_reversible : int, optional, default=1000000
+    maxit_reversible : int, optional, default=100000
         Maximum number of iterations for reversible transition matrix estimation. Only used with reversible=True.
 
     References

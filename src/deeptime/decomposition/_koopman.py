@@ -164,7 +164,7 @@ class CovarianceKoopmanModel(TransferOperatorModel):
     scaling : str or None, default=None
         Scaling parameter which was applied to singular values for additional structure in the projected space.
         See the respective estimator for details.
-    epsilon : float, default=1e-6
+    epsilon : float, default=1e-10
         Eigenvalue / singular value cutoff. Eigenvalues (or singular values) of :math:`C_{00}` and :math:`C_{11}`
         with norms <= epsilon were cut off. The remaining number of eigenvalues together with the value of `dim`
         define the effective output dimension.
