@@ -498,7 +498,7 @@ class BayesianHMM(Estimator):
 
         # update HMM with new sample
         model.transition_matrix[...] = Tij
-        model.stationary_distribution[...] = p0
+        model.initial_distribution[...] = p0
 
     @staticmethod
     def _count_init(hidden_state_trajectories, n_hidden_states):
