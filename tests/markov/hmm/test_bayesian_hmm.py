@@ -316,6 +316,20 @@ def test_submodel_simple(bhmm_fixture):
         assert_equal(m.transition_model.transition_matrix.shape, (2, 2))
 
 
+@pytest.mark.parametrize("stationary", [False, True])
+def test_initial_distribution_samples(stationary):
+    # 15 trajectories start in one metastable state, 5 in the other
+    dtrajs = [np.repeat([0, 1], 20)] * 15 + [np.repeat([1, 0], 20)] * 5
+    est = BayesianHMM.default(dtrajs, n_hidden_states=2, lagtime=1, stride=1, n_samples=200, stationary=stationary)
+    bhmm = est.fit(dtrajs).fetch_model()
+    p0 = np.array([sample.initial_distribution for sample in bhmm])
+    if stationary:
+        assert_allclose(p0, [sample.transition_model.stationary_distribution for sample in bhmm])
+    else:
+        # standard deviation of Beta(15 + 0.75, 5 + 0.25)
+        assert_allclose(p0.std(axis=0), np.sqrt(0.75 * 0.25 / 22), rtol=0.3)
+
+
 class TestBHMMPathological(unittest.TestCase):
 
     def test_2state_rev_step(self):
